@@ -83,6 +83,9 @@ static const std::map<std::string, led_label> led_label_lookup =
     { KEY_EN_F10,               { "F10"   , "F10",              }},
     { KEY_EN_F11,               { "F11"   , "F11",              }},
     { KEY_EN_F12,               { "F12"   , "F12",              }},
+    { KEY_EN_F13,               { "F13"   , "F13",              }},
+    { KEY_EN_F14,               { "F14"   , "F14",              }},
+    { KEY_EN_F15,               { "F15"   , "F15",              }},
     { KEY_EN_BACK_TICK,         { "`"     , "`",                }},
     { KEY_EN_MINUS,             { "-"     , "-",                }},
     { KEY_EN_PLUS,              { "+"     , "+",                }},
@@ -131,6 +134,7 @@ static const std::map<std::string, led_label> led_label_lookup =
     { KEY_EN_RIGHT_ARROW,       { "Rgt"   , "\xF0\x9F\xA1\xBA"  }}, // ↑ 🡹
     { KEY_EN_NUMPAD_LOCK,       { "Num"   , "Num",              }},
     { KEY_EN_NUMPAD_DIVIDE,     { "/"     , "/",                }},
+    { KEY_EN_NUMPAD_EQUAL,      { "="     , "=",                }},
     { KEY_EN_NUMPAD_TIMES,      { "*"     , "*",                }},
     { KEY_EN_NUMPAD_MINUS,      { "-"     , "-",                }},
     { KEY_EN_NUMPAD_PLUS,       { "+"     , "+",                }},
@@ -153,6 +157,8 @@ static const std::map<std::string, led_label> led_label_lookup =
     { KEY_EN_MEDIA_MUTE,        { "Mte"   , "\xF0\x9F\x94\x87", }}, // 🔇
     { KEY_EN_MEDIA_VOLUME_DOWN, { "Vl-"   , "\xF0\x9F\x94\x88", }}, // 🔉
     { KEY_EN_MEDIA_VOLUME_UP,   { "Vl+"   , "\xF0\x9F\x94\x89", }}, // 🔊
+    { KEY_EN_BRIGHTNESS,        { "Bri"   , "\xE2\x98\xBC",     }}, // ☀
+    { KEY_EN_WINDOWS_LOCK,      { "Loc"   , "\xF0\x9F\x94\x92", }}, // 🔒
     { KEY_EN_POWER,             { "Pwr"   , "\xE2\x8F\xBB",     }}, // ⏻
     { KEY_JP_RO,                { "_"     , "_",                }},
     { KEY_JP_EJ,                { "E/J"   , "E/J",              }},
@@ -527,6 +533,16 @@ void DeviceView::SetDisableKeyExpansion(bool disable_key_expansion)
     | Store the disable key expansion flag                  |
     \*-----------------------------------------------------*/
     disable_expansion = disable_key_expansion;
+
+    InitDeviceView();
+}
+
+void DeviceView::SetHideEmptyZones(bool hide)
+{
+    /*-----------------------------------------------------*\
+    | Store the hide empty zones flag                       |
+    \*-----------------------------------------------------*/
+    hide_empty_zones = hide;
 
     InitDeviceView();
 }
@@ -1010,23 +1026,31 @@ void DeviceView::paintEvent(QPaintEvent* /* event */)
         QRect rect              = {posx, posy, posw, posh};
 
         /*-------------------------------------------------*\
-        | If the mouse is hovering inside of this rect,     |
-        | draw the name in the highlight color instead of   |
-        | the window text color                             |
+        | Skip drawing zone name if empty zone is hidden    |
         \*-------------------------------------------------*/
-        if(rect.contains(last_mouse_point) && (!mouse_down || !mouse_moved))
-        {
-            painter.setPen(palette().highlight().color());
-        }
-        else
-        {
-            painter.setPen(palette().windowText().color());
-        }
+        bool draw_zone_name = !(hide_empty_zones && empty_zones[zone_idx]);
 
-        /*-------------------------------------------------*\
-        | Draw zone name                                    |
-        \*-------------------------------------------------*/
-        painter.drawText(posx, posy + posh, QString(controller->GetZoneDisplayName((unsigned int)zone_idx).c_str()));
+        if(draw_zone_name)
+        {
+            /*---------------------------------------------*\
+            | If the mouse is hovering inside of this rect, |
+            | draw the name in the highlight color instead  |
+            | of the window text color                      |
+            \*---------------------------------------------*/
+            if(rect.contains(last_mouse_point) && (!mouse_down || !mouse_moved))
+            {
+                painter.setPen(palette().highlight().color());
+            }
+            else
+            {
+                painter.setPen(palette().windowText().color());
+            }
+
+            /*---------------------------------------------*\
+            | Draw zone name                                |
+            \*---------------------------------------------*/
+            painter.drawText(posx, posy + posh, QString(controller->GetZoneDisplayName((unsigned int)zone_idx).c_str()));
+        }
 
         for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
         {
@@ -1046,23 +1070,32 @@ void DeviceView::paintEvent(QPaintEvent* /* event */)
             rect                = {posx, posy, posw, posh};
 
             /*---------------------------------------------*\
-            | If the mouse is hovering inside of this rect, |
-            | draw the name in the highlight color instead  |
-            | of the window text color                      |
+            | Skip drawing segment name if zone is empty    |
+            | and hide_empty_zones is enabled               |
             \*---------------------------------------------*/
-            if(rect.contains(last_mouse_point) && (!mouse_down || !mouse_moved))
-            {
-                painter.setPen(palette().highlight().color());
-            }
-            else
-            {
-                painter.setPen(palette().windowText().color());
-            }
+            bool draw_segment_name = !(hide_empty_zones && empty_zones[zone_idx]);
 
-            /*---------------------------------------------*\
-            | Draw segment name                             |
-            \*---------------------------------------------*/
-            painter.drawText(posx, posy + posh, QString(controller->GetZoneSegmentName(zone_idx, segment_idx).c_str()));
+            if(draw_segment_name)
+            {
+                /*-----------------------------------------*\
+                | If the mouse is hovering inside of this   |
+                | rect, draw the name in the highlight      |
+                | color instead of the window text color    |
+                \*-----------------------------------------*/
+                if(rect.contains(last_mouse_point) && (!mouse_down || !mouse_moved))
+                {
+                    painter.setPen(palette().highlight().color());
+                }
+                else
+                {
+                    painter.setPen(palette().windowText().color());
+                }
+
+                /*-----------------------------------------*\
+                | Draw segment name                         |
+                \*-----------------------------------------*/
+                painter.drawText(posx, posy + posh, QString(controller->GetZoneSegmentName(zone_idx, segment_idx).c_str()));
+            }
         }
     }
 
@@ -1126,6 +1159,15 @@ void DeviceView::InitDeviceView()
     led_labels.resize(controller->GetLEDCount());
 
     /*-----------------------------------------------------*\
+    | Set the size of the empty zones vector                |
+    \*-----------------------------------------------------*/
+    empty_zones.resize(controller->GetZoneCount());
+    for(unsigned int zone_idx = 0; zone_idx < controller->GetZoneCount(); zone_idx++)
+    {
+        empty_zones[zone_idx] = (controller->GetLEDsInZone(zone_idx) == 0);
+    }
+
+    /*-----------------------------------------------------*\
     | Process position and size for zones                   |
     \*-----------------------------------------------------*/
     unsigned int        max_width           = 0;
@@ -1140,7 +1182,9 @@ void DeviceView::InitDeviceView()
         /*-------------------------------------------------*\
         | For matrix zones, use matrix height from the map  |
         \*-------------------------------------------------*/
-        if(controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX)
+        if((controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX)
+        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_X)
+        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
         {
             total_height                   += controller->GetZoneMatrixMapHeight(zone_idx);
             zone_pos[zone_idx].matrix_w     = controller->GetZoneMatrixMapWidth(zone_idx);
@@ -1153,7 +1197,9 @@ void DeviceView::InitDeviceView()
         {
             for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
             {
-                if(controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX)
+                if((controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX)
+                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_X)
+                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
                 {
                     total_height               += controller->GetZoneSegmentMatrixMapHeight(zone_idx, segment_idx);
                     zone_pos[zone_idx].matrix_w = controller->GetZoneSegmentMatrixMapWidth(zone_idx, segment_idx);
@@ -1212,7 +1258,9 @@ void DeviceView::InitDeviceView()
         /*-------------------------------------------------*\
         | Calculate LEDs position and size for zone         |
         \*-------------------------------------------------*/
-        if(controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX)
+        if((controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX)
+        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_X)
+        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
         {
             for(unsigned int led_x = 0; led_x < controller->GetZoneMatrixMapWidth(zone_idx); led_x++)
             {
@@ -1317,7 +1365,9 @@ void DeviceView::InitDeviceView()
 
                 segment_count++;
 
-                if(controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX)
+                if((controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX)
+                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_X)
+                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
                 {
                     for(unsigned int led_x = 0; led_x < controller->GetZoneSegmentMatrixMapWidth(zone_idx, segment_idx); led_x++)
                     {

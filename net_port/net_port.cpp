@@ -80,6 +80,12 @@ bool net_port::udp_client(const char * client_name, const char * send_port, cons
         return(false);
     }
 
+    if(setsockopt(sock, SOL_SOCKET, SO_BROADCAST, (const char *)&yes, sizeof(yes)) == SOCKET_ERROR)
+    {
+        WSACleanup();
+        return(false);
+    }
+
     myAddress.sin_family = AF_INET;
     myAddress.sin_addr.s_addr = inet_addr("0.0.0.0");
     myAddress.sin_port = htons(atoi(recv_port));
@@ -141,6 +147,27 @@ int net_port::udp_write(char * buffer, int length)
     return(sendto(sock, buffer, length, 0, (sockaddr *)&addrDest, sizeof(addrDest)));
 }
 
+int net_port::udp_write_to(const char * address, const char * port, char * buffer, int length)
+{
+    addrinfo    hints       = {};
+    addrinfo *  destination = NULL;
+    int         ret;
+
+    hints.ai_family     = AF_INET;
+    hints.ai_socktype   = SOCK_DGRAM;
+
+    if(getaddrinfo(address, port, &hints, &destination) != 0)
+    {
+        return(-1);
+    }
+
+    ret = sendto(sock, buffer, length, 0, destination->ai_addr, (int)destination->ai_addrlen);
+
+    freeaddrinfo(destination);
+
+    return(ret);
+}
+
 bool net_port::tcp_client(const char * client_name, const char * port)
 {
     addrinfo    hints = {};
@@ -171,7 +198,7 @@ bool net_port::tcp_client(const char * client_name, const char * port)
     return(true);
 }
 
-bool net_port::tcp_client_connect()
+bool net_port::tcp_client_connect(unsigned int timeout_ms)
 {
     struct addrinfo *res;
     connected = false;
@@ -201,8 +228,11 @@ bool net_port::tcp_client_connect()
         FD_ZERO(&fdset);
         FD_SET(sock, &fdset);
 
-        tv.tv_sec =  4;
-        tv.tv_usec = 0;
+        /*-------------------------------------------------*\
+        | Convert millisecond timeout to timeval sec/usec   |
+        \*-------------------------------------------------*/
+        tv.tv_sec   = (timeout_ms / 1000);
+        tv.tv_usec  = (timeout_ms % 1000) * 1000;
 
         /*-------------------------------------------------*\
         | Set socket options - no delay                     |

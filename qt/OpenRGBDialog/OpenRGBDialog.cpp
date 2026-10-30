@@ -39,6 +39,7 @@
 #include <QCheckBox>
 #include <QScreen>
 #include <QSpinBox>
+#include <QThread>
 
 #include <string>
 #include <functional>
@@ -54,8 +55,7 @@ static void OpenRGBDialogLogManagerCallback(void * this_ptr, unsigned int update
     switch(update_reason)
     {
         case LOGMANAGER_UPDATE_REASON_SHOW_DIALOG:
-            this_obj->SetDialogMessage(message);
-            QMetaObject::invokeMethod(this_obj, "onShowDialogMessage", Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this_obj, "onShowDialogMessage", Qt::QueuedConnection, Q_ARG(QString, QString::fromStdString(message->text)));
             break;
     }
 }
@@ -107,7 +107,14 @@ static void OpenRGBDialogResourceManagerCallback(void * this_ptr, unsigned int u
             break;
 
         case RESOURCEMANAGER_UPDATE_REASON_DEVICE_LIST_UPDATED:
-            QMetaObject::invokeMethod(this_obj, "onDeviceListUpdated", Qt::BlockingQueuedConnection);
+            if(QThread::currentThread() != qApp->thread())
+            {
+                QMetaObject::invokeMethod(this_obj, "onDeviceListUpdated", Qt::BlockingQueuedConnection);
+            }
+            else
+            {
+                QMetaObject::invokeMethod(this_obj, "onDeviceListUpdated", Qt::DirectConnection);
+            }
             break;
     }
 }
@@ -126,6 +133,11 @@ static void DeletePluginCallback(void * this_ptr, OpenRGBPluginEntry* plugin)
     this_obj->RemovePlugin(plugin);
 }
 
+static bool AutoProfileIsSet(json& profilemanager_settings, std::string key)
+{
+    return(profilemanager_settings.contains(key) && (JsonUtils::JsonGetString(profilemanager_settings[key], "name") != ""));
+}
+
 bool OpenRGBDialog::IsMinimizeOnClose()
 {
     json ui_settings = ResourceManager::get()->GetSettingsManager()->GetSettings("UserInterface");
@@ -141,6 +153,14 @@ bool OpenRGBDialog::IsMinimizeOnClose()
 OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::OpenRGBDialog)
 {
     ui->setupUi(this);
+
+#ifdef __APPLE__
+    /*-----------------------------------------------------*\
+    | Apply Qt Fusion theme on MacOS, as the MacOS as the   |
+    | default theme does not handle vertical tabs well      |
+    \*-----------------------------------------------------*/
+    QApplication::setStyle(QStyleFactory::create("Fusion"));
+#endif
 
     /*-----------------------------------------------------*\
     | Set window icon                                       |
@@ -168,7 +188,7 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
     autostart_settings_schema["custom_arguments"]["description"]            = QT_TRANSLATE_NOOP("Settings", "Additional command line arguments to pass to OpenRGB when starting on login");
     autostart_settings_schema["custom_arguments"]["order"]                  = 2;
 
-    ResourceManager::get()->GetSettingsManager()->RegisterSettingsSchema("AutoStart", QT_TRANSLATE_NOOP("Settings", "Start at Login"), autostart_settings_schema, 2);
+    ResourceManager::get()->GetSettingsManager()->RegisterSettingsSchemaComplete("AutoStart", QT_TRANSLATE_NOOP("Settings", "Start at Login"), autostart_settings_schema, 2, true, false);
 
     /*-----------------------------------------------------*\
     | Create UserInterface settings schema                  |
@@ -224,9 +244,14 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
     ui_settings_schema["run_zone_checks"]["type"]                                   = "bool";
     ui_settings_schema["run_zone_checks"]["order"]                                  = 9;
 
+    ui_settings_schema["hide_empty_zones"]["title"]                                 = QT_TRANSLATE_NOOP("Settings", "Hide Empty Zones");
+    ui_settings_schema["hide_empty_zones"]["type"]                                  = "bool";
+    ui_settings_schema["hide_empty_zones"]["description"]                           = QT_TRANSLATE_NOOP("Settings", "Hides empty zones from the device view");
+    ui_settings_schema["hide_empty_zones"]["order"]                                 = 10;
+
     ui_settings_schema["geometry"]["title"]                                         = QT_TRANSLATE_NOOP("Settings", "Window Geometry");
     ui_settings_schema["geometry"]["type"]                                          = "object";
-    ui_settings_schema["geometry"]["order"]                                         = 10;
+    ui_settings_schema["geometry"]["order"]                                         = 11;
 
     ui_settings_schema["geometry"]["properties"]["load_geometry"]["title"]          = QT_TRANSLATE_NOOP("Settings", "Load Window Geometry");
     ui_settings_schema["geometry"]["properties"]["load_geometry"]["type"]           = "bool";
@@ -253,7 +278,7 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
     ui_settings_schema["geometry"]["properties"]["height"]["type"]                  = "integer";
     ui_settings_schema["geometry"]["properties"]["height"]["order"]                 = 5;
 
-    ResourceManager::get()->GetSettingsManager()->RegisterSettingsSchema("UserInterface", QT_TRANSLATE_NOOP("Settings", "User Interface"), ui_settings_schema, 0);
+    ResourceManager::get()->GetSettingsManager()->RegisterSettingsSchemaComplete("UserInterface", QT_TRANSLATE_NOOP("Settings", "User Interface"), ui_settings_schema, 0, true, false);
 
 #if defined(_WIN32) || defined(_MACOSX_X86_X64)
     /*-----------------------------------------------------*\
@@ -264,6 +289,7 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
 #if defined(_WIN32)
     drivers_settings_schema["shared_smbus_acces"]["title"]                          = QT_TRANSLATE_NOOP("Settings", "Shared SMBus Access (restart required)");
     drivers_settings_schema["shared_smbus_acces"]["type"]                           = "bool";
+    drivers_settings_schema["shared_smbus_access"]["default"]                       = true;
 
     drivers_settings_schema["smbus_sleep_mode"]["title"]                            = QT_TRANSLATE_NOOP("Settings", "SMBus Sleep Mode (restart required)");
     drivers_settings_schema["smbus_sleep_mode"]["type"]                             = "integer";
@@ -273,6 +299,7 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
     drivers_settings_schema["smbus_sleep_mode"]["enumNames"][1]                     = "Short Busy";
     drivers_settings_schema["smbus_sleep_mode"]["enum"][2]                          = 2;
     drivers_settings_schema["smbus_sleep_mode"]["enumNames"][2]                     = "Always Sleep";
+    drivers_settings_schema["smbus_sleep_mode"]["default"]                          = 2;
 #else
     drivers_settings_schema["amd_smbus_reduce_cpu"]["title"]                        = QT_TRANSLATE_NOOP("Settings", "AMD SMBus: Reduce CPU Usage (restart required)");
     drivers_settings_schema["amd_smbus_reduce_cpu"]["type"]                         = "bool";
@@ -280,6 +307,11 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
 
     ResourceManager::get()->GetSettingsManager()->RegisterSettingsSchema("Drivers", QT_TRANSLATE_NOOP("Settings", "Drivers"), drivers_settings_schema);
 #endif
+
+    /*-----------------------------------------------------*\
+    | Migrate settings from pre-1.0 versions                |
+    \*-----------------------------------------------------*/
+    MigrateLegacySettings();
 
     /*-----------------------------------------------------*\
     | Register resource manager callbacks                   |
@@ -583,6 +615,14 @@ void OpenRGBDialog::closeEvent(QCloseEvent *event)
     }
     else
     {
+        /*-------------------------------------------------*\
+        | Stop receiving resource manager callbacks before  |
+        | the event loop dies: plugin teardown signals from |
+        | worker threads would post blocking calls no loop  |
+        | will ever service.                                |
+        \*-------------------------------------------------*/
+        ResourceManager::get()->UnregisterResourceManagerCallback(OpenRGBDialogResourceManagerCallback, this);
+
         plugin_manager->UnloadPlugins();
 
         if(ResourceManager::get()->GetProfileManager()->LoadAutoProfileExit())
@@ -621,9 +661,7 @@ void OpenRGBDialog::keyPressEvent(QKeyEvent *event)
 
 bool OpenRGBDialog::isCompactTabMode()
 {
-    QScreen* screen  = QGuiApplication::primaryScreen();
-    qreal    scale   = screen->devicePixelRatio();
-    return((width() < (700 * scale)) | force_compact_tabs);
+    return(force_compact_tabs);
 }
 
 void OpenRGBDialog::UpdateTabs()
@@ -864,7 +902,7 @@ void OpenRGBDialog::RemovePlugin(OpenRGBPluginEntry* plugin)
             plugin_parent_widget = ui->InformationTabBar;
             break;
         case OPENRGB_PLUGIN_LOCATION_SETTINGS:
-            plugin_parent_widget = ui->InformationTabBar;
+            plugin_parent_widget = ui->SettingsTabBar;
             break;
         default:
             break;
@@ -968,6 +1006,84 @@ void OpenRGBDialog::ClearDevicesList()
     }
 }
 
+void OpenRGBDialog::ShowHideDevicesList()
+{
+    /*-----------------------------------------------------*\
+    | Loop through all controller tabs and move any hidden  |
+    | controller's page to the hidden pages vector          |
+    \*-----------------------------------------------------*/
+    for(int tab_idx = 0; tab_idx < ui->DevicesTabBar->count(); tab_idx++)
+    {
+        /*-------------------------------------------------*\
+        | Get a pointer to the page at this index in the    |
+        | tab bar                                           |
+        \*-------------------------------------------------*/
+        QWidget* page = ui->DevicesTabBar->widget(tab_idx);
+
+        /*-------------------------------------------------*\
+        | Verify this page is an OpenRGBDevicePage          |
+        \*-------------------------------------------------*/
+        if(dynamic_cast<OpenRGBDevicePage*>(page) != nullptr)
+        {
+            /*---------------------------------------------*\
+            | If the controller for this page is hidden,    |
+            | remove the page from the tab bar and store it |
+            | in the hidden pages vector                    |
+            \*---------------------------------------------*/
+            if(((OpenRGBDevicePage*)page)->GetController()->GetHidden())
+            {
+                hidden_pages.push_back((OpenRGBDevicePage*)page);
+                ui->DevicesTabBar->removeTab(tab_idx);
+
+                /*-----------------------------------------*\
+                | Decrement tab index to account for        |
+                | removing tab                              |
+                \*-----------------------------------------*/
+                tab_idx--;
+            }
+        }
+    }
+
+    /*-----------------------------------------------------*\
+    | Loop through all pages in the hidden pages vector and |
+    | move any no-longer-hidden controller's page back to   |
+    | the tab bar                                           |
+    \*-----------------------------------------------------*/
+    for(std::size_t page_idx = 0; page_idx < hidden_pages.size(); page_idx++)
+    {
+        /*-------------------------------------------------*\
+        | Get a pointer to the page at this index in the    |
+        | hidden pages vector                               |
+        \*-------------------------------------------------*/
+        OpenRGBDevicePage* page = hidden_pages[page_idx];
+
+        /*-------------------------------------------------*\
+        | If the controller for this page is not hidden,    |
+        | remove the page from the hidden pages vector and  |
+        | add it to the tab bar                             |
+        \*-------------------------------------------------*/
+        if(!(page->GetController()->GetHidden()))
+        {
+            ui->DevicesTabBar->addTab(page, "");
+
+            /*---------------------------------------------*\
+            | Create the tab label                          |
+            \*---------------------------------------------*/
+            TabLabel* NewTabLabel = new TabLabel(OpenRGBFont::GetIconIDFromDeviceType(page->GetController()->GetDeviceType()), (char *)page->GetController()->GetDisplayName().c_str(), (char *)context, false);
+
+            ui->DevicesTabBar->tabBar()->setTabButton(ui->DevicesTabBar->count() - 1, QTabBar::LeftSide, NewTabLabel);
+
+            hidden_pages.erase(hidden_pages.begin() + page_idx);
+
+            /*---------------------------------------------*\
+            | Decrement page index to account for removing  |
+            | page                                          |
+            \*---------------------------------------------*/
+            page_idx--;
+        }
+    }
+}
+
 void OpenRGBDialog::UpdateDevicesList()
 {
     std::vector<RGBController *> controllers = ResourceManager::get()->GetRGBControllers();
@@ -1046,8 +1162,8 @@ void OpenRGBDialog::UpdateDevicesList()
                     \*-------------------------------------*/
                     else
                     {
+                        ui->DevicesTabBar->tabBar()->moveTab(tab_idx, controller_tab_count);
                         controller_tab_count++;
-                        ui->DevicesTabBar->tabBar()->moveTab(tab_idx, controller_idx);
                     }
                     break;
                 }
@@ -1148,7 +1264,7 @@ void OpenRGBDialog::UpdateDevicesList()
             connect(NewPage,
                     SIGNAL(RefreshList()),
                     this,
-                    SLOT(onDeviceListUpdated()));
+                    SLOT(onDeviceListShowHide()));
 
             if(controllers[controller_idx]->GetHidden())
             {
@@ -1286,6 +1402,7 @@ void OpenRGBDialog::UpdateDevicesList()
     }
 
     bool found = true;
+    base_tab   = (unsigned int)controllers.size();
 
     while(found)
     {
@@ -1316,11 +1433,6 @@ void OpenRGBDialog::UpdateDevicesList()
     {
         ShowLEDView();
     }
-}
-
-void OpenRGBDialog::SetDialogMessage(PLogMessage msg)
-{
-    dialog_message = QString::fromStdString(msg->text);
 }
 
 void OpenRGBDialog::SetLanguage(std::string locale)
@@ -1478,6 +1590,11 @@ void OpenRGBDialog::on_QuickWhite()
     on_SetAllDevices(0xFF, 0xFF, 0xFF);
 }
 
+void OpenRGBDialog::onDeviceListShowHide()
+{
+    ShowHideDevicesList();
+}
+
 void OpenRGBDialog::onDeviceListUpdated()
 {
     UpdateDevicesList();
@@ -1521,6 +1638,14 @@ void OpenRGBDialog::onDetectionStarted()
 void OpenRGBDialog::onDetectionEnded()
 {
     /*-----------------------------------------------------*\
+    | Always hide the detection view on                     |
+    | DETECTION_COMPLETE. The progress handler only hides   |
+    | it at 100%, and a client teardown raises the          |
+    | detection signals without setting the percent         |
+    \*-----------------------------------------------------*/
+    SetDetectionViewState(false);
+
+    /*-----------------------------------------------------*\
     | Detect unconfigured zones and prompt for resizing     |
     \*-----------------------------------------------------*/
     OpenRGBZoneInitializationDialog::RunChecks(this);
@@ -1529,10 +1654,14 @@ void OpenRGBDialog::onDetectionEnded()
     | Load plugins after the first detection (ONLY the      |
     | first)                                                |
     \*-----------------------------------------------------*/
+    bool plugins_just_loaded = false;
+    bool open_profile_loaded = false;
+
     if(!plugins_loaded)
     {
         plugin_manager->ScanAndLoadPlugins();
         plugins_loaded = true;
+        plugins_just_loaded = true;
         PluginsPage->RefreshList();
 
         /*-------------------------------------------------*\
@@ -1540,7 +1669,7 @@ void OpenRGBDialog::onDetectionEnded()
         | detection.  A later rescan must not implicitly    |
         | initialize or control newly detected devices.     |
         \*-------------------------------------------------*/
-        ResourceManager::get()->GetProfileManager()->LoadAutoProfileOpen();
+        open_profile_loaded = ResourceManager::get()->GetProfileManager()->LoadAutoProfileOpen();
     }
 
     if(device_view_showing)
@@ -1548,6 +1677,171 @@ void OpenRGBDialog::onDetectionEnded()
         ShowLEDView();
     }
 
+    /*-----------------------------------------------------*\
+    | With no profile to open, the plugins that were just   |
+    | loaded still need the active profile's plugin data    |
+    \*-----------------------------------------------------*/
+    if(plugins_just_loaded && !open_profile_loaded)
+    {
+        ResourceManager::get()->GetProfileManager()->ApplyActiveProfilePluginData();
+    }
+}
+
+void OpenRGBDialog::MigrateLegacySettings()
+{
+    /*-----------------------------------------------------*\
+    | Legacy AutoStart argument flags and value keys        |
+    \*-----------------------------------------------------*/
+    static const char* legacy_arguments[][3] =
+    {
+        { "setserver",      "--server",         ""          },
+        { "setserverhost",  "--server-host",    "host"      },
+        { "setserverport",  "--server-port",    "port"      },
+        { "setclient",      "--client",         "client"    },
+        { "setcustom",      "",                 "custom"    },
+    };
+
+    static const char* legacy_profiles[] =
+    {
+        "exit_profile",
+        "resume_profile",
+        "suspend_profile",
+    };
+
+    SettingsManager*    settings_manager        = ResourceManager::get()->GetSettingsManager();
+    json                autostart_settings      = settings_manager->GetSettings("AutoStart");
+    json                ui_settings             = settings_manager->GetSettings("UserInterface");
+    json                profilemanager_settings = settings_manager->GetSettings("ProfileManager");
+    bool                settings_migrated       = false;
+    bool                ui_migrated             = false;
+    bool                profiles_migrated       = false;
+
+    /*-----------------------------------------------------*\
+    | Migrate pre-1.0 AutoStart keys                        |
+    \*-----------------------------------------------------*/
+    if(autostart_settings.contains("setminimized"))
+    {
+        std::string     arguments;
+        std::string     profile_name            = JsonUtils::JsonGetString(autostart_settings, "profile");
+
+        for(unsigned int arg_idx = 0; arg_idx < (sizeof(legacy_arguments) / sizeof(legacy_arguments[0])); arg_idx++)
+        {
+            if(JsonUtils::JsonGetBool(autostart_settings, legacy_arguments[arg_idx][0]))
+            {
+                std::string argument    = legacy_arguments[arg_idx][1];
+                std::string value       = JsonUtils::JsonGetString(autostart_settings, legacy_arguments[arg_idx][2]);
+
+                if(value != "")
+                {
+                    if(argument != "")
+                    {
+                        argument += " ";
+                    }
+
+                    argument += value;
+                }
+
+                if(argument != "")
+                {
+                    if(arguments != "")
+                    {
+                        arguments += " ";
+                    }
+
+                    arguments += argument;
+                }
+            }
+
+            autostart_settings.erase(legacy_arguments[arg_idx][0]);
+            autostart_settings.erase(legacy_arguments[arg_idx][2]);
+        }
+
+        if(!autostart_settings.contains("start_minimized"))
+        {
+            autostart_settings["start_minimized"]   = JsonUtils::JsonGetBool(autostart_settings, "setminimized");
+        }
+
+        if(!autostart_settings.contains("custom_arguments"))
+        {
+            autostart_settings["custom_arguments"]  = arguments;
+        }
+
+        if(JsonUtils::JsonGetBool(autostart_settings, "setprofile") && (profile_name != ""))
+        {
+            if(!AutoProfileIsSet(profilemanager_settings, "open_profile"))
+            {
+                profilemanager_settings["open_profile"]["enabled"]              = true;
+                profilemanager_settings["open_profile"]["name"]                 = profile_name;
+                profiles_migrated                                               = true;
+            }
+
+            if(!AutoProfileIsSet(profilemanager_settings, "service_startup_profile"))
+            {
+                profilemanager_settings["service_startup_profile"]["enabled"]   = true;
+                profilemanager_settings["service_startup_profile"]["name"]      = profile_name;
+                profiles_migrated                                               = true;
+            }
+        }
+
+        autostart_settings.erase("setminimized");
+        autostart_settings.erase("setprofile");
+        autostart_settings.erase("profile");
+
+        settings_manager->SetSettings("AutoStart", autostart_settings);
+        settings_migrated                           = true;
+    }
+
+    /*-----------------------------------------------------*\
+    | Migrate pre-1.0 tray icon and autoload profile keys   |
+    \*-----------------------------------------------------*/
+    if(ui_settings.contains("greyscale_tray_icon"))
+    {
+        if(!ui_settings.contains("monochrome_tray_icon"))
+        {
+            ui_settings["monochrome_tray_icon"]     = JsonUtils::JsonGetBool(ui_settings, "greyscale_tray_icon");
+        }
+
+        ui_settings.erase("greyscale_tray_icon");
+        ui_migrated                                 = true;
+    }
+
+    if(ui_settings.contains("autoload_profiles"))
+    {
+        for(unsigned int profile_idx = 0; profile_idx < (sizeof(legacy_profiles) / sizeof(legacy_profiles[0])); profile_idx++)
+        {
+            std::string key = legacy_profiles[profile_idx];
+
+            if(ui_settings["autoload_profiles"].contains(key) && !AutoProfileIsSet(profilemanager_settings, key))
+            {
+                json legacy_profile = ui_settings["autoload_profiles"][key];
+
+                profilemanager_settings[key]["enabled"] = JsonUtils::JsonGetBool(legacy_profile, "enabled");
+                profilemanager_settings[key]["name"]    = JsonUtils::JsonGetString(legacy_profile, "name");
+                profiles_migrated                       = true;
+            }
+        }
+
+        ui_settings.erase("autoload_profiles");
+        ui_migrated                                 = true;
+    }
+
+    if(ui_migrated)
+    {
+        settings_manager->SetSettings("UserInterface", ui_settings);
+        settings_migrated                           = true;
+    }
+
+    if(settings_migrated)
+    {
+        if(profiles_migrated)
+        {
+            settings_manager->SetSettings("ProfileManager", profilemanager_settings);
+        }
+
+        settings_manager->SaveSettings();
+
+        LOG_INFO("[OpenRGBDialog] Migrated legacy AutoStart and profile settings");
+    }
 }
 
 void OpenRGBDialog::onSettingsUpdated()
@@ -1724,9 +2018,9 @@ void OpenRGBDialog::on_ShowHide()
     }
 }
 
-void OpenRGBDialog::onShowDialogMessage()
+void OpenRGBDialog::onShowDialogMessage(QString message)
 {
-    std::size_t hash = std::hash<std::string>{}(dialog_message.toStdString());
+    std::size_t hash = std::hash<std::string>{}(message.toStdString());
 
     /*-----------------------------------------------------*\
     | Load the LogManager settings and check if the hash of |
@@ -1748,7 +2042,6 @@ void OpenRGBDialog::onShowDialogMessage()
         {
             if(log_manager_settings["dialog_no_show_hashes"][list_idx] == hash)
             {
-                dialog_message.clear();
                 return;
             }
         }
@@ -1756,21 +2049,21 @@ void OpenRGBDialog::onShowDialogMessage()
 
     QMessageBox box;
 
-    box.setInformativeText(QCoreApplication::translate("ResourceManager", dialog_message.toUtf8()));
+    box.setInformativeText(QCoreApplication::translate("ResourceManager", message.toUtf8()));
 
     QCheckBox* CheckBox_DontShowAgain = new QCheckBox("Don't show this message again");
 
-    DontShowAgain = false;
+    bool DontShowAgain = false;
 
     #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
-        QObject::connect(CheckBox_DontShowAgain, &QCheckBox::checkStateChanged, [this](Qt::CheckState state)
+        QObject::connect(CheckBox_DontShowAgain, &QCheckBox::checkStateChanged, [&DontShowAgain](Qt::CheckState state)
     #else
-        QObject::connect(CheckBox_DontShowAgain, &QCheckBox::stateChanged, [this](int state)
+        QObject::connect(CheckBox_DontShowAgain, &QCheckBox::stateChanged, [&DontShowAgain](int state)
     #endif
     {
         if(static_cast<Qt::CheckState>(state) == Qt::CheckState::Checked)
         {
-            this->DontShowAgain = true;
+            DontShowAgain = true;
         }
     });
 
@@ -1793,8 +2086,6 @@ void OpenRGBDialog::onShowDialogMessage()
     }
 
     DontShowAgain = false;
-
-    dialog_message.clear();
 }
 
 void OpenRGBDialog::on_ReShow(QSystemTrayIcon::ActivationReason reason)
@@ -2141,7 +2432,18 @@ void OpenRGBDialog::TogglePluginsVisibility(int tab_idx, QTabWidget* tabBar)
     if(dynamic_cast<OpenRGBPluginContainer*>(tab) != nullptr)
     {
         ((OpenRGBPluginContainer*) tab)->Show();
-        ui->MainButtonsFrame->setVisible(false);
+
+        /*-------------------------------------------------*\
+        | Only plugins that occupy their own top-level tab  |
+        | (located in the main tab bar) should hide the     |
+        | main buttons frame. Plugins placed in the         |
+        | Devices, Information, or Settings tabs leave the  |
+        | main buttons frame visible.                       |
+        \*-------------------------------------------------*/
+        if(tabBar == ui->MainTabBar)
+        {
+            ui->MainButtonsFrame->setVisible(false);
+        }
     }
 }
 

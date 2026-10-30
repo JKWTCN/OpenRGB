@@ -155,3 +155,18 @@ void SteelSeriesApexBaseController::SendInitialization()
 {
 
 }
+
+bool SteelSeriesApexBaseController::SupportsBrightness()
+{
+    return(false);
+}
+
+unsigned char SteelSeriesApexBaseController::GetBrightness()
+{
+    return(APEX_BRIGHTNESS_MAX);
+}
+
+void SteelSeriesApexBaseController::SetBrightness(unsigned char /*value*/)
+{
+
+}

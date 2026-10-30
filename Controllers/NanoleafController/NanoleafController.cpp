@@ -208,7 +208,9 @@ void NanoleafController::UpdateLEDs(std::vector<RGBColor>& colors)
         free(message);
     }
     else if((model == NANOLEAF_CANVAS_MODEL)
-         || (model == NANOLEAF_SHAPES_MODEL))
+         || (model == NANOLEAF_SHAPES_MODEL)
+         || (model == NANOLEAF_LINES_MODEL)
+         || (model == NANOLEAF_4D_SCREEN_MIRROR_MODEL))
     {
         /*---------------------------------------------------------*\
         | Protocol V2 - https://forum.nanoleaf.me/docs              |
@@ -275,7 +277,9 @@ void NanoleafController::StartExternalControl()
         }
     }
     else if((model == NANOLEAF_CANVAS_MODEL)
-         || (model == NANOLEAF_SHAPES_MODEL))
+         || (model == NANOLEAF_SHAPES_MODEL)
+         || (model == NANOLEAF_LINES_MODEL)
+         || (model == NANOLEAF_4D_SCREEN_MIRROR_MODEL))
     {
         /*---------------------------------------------------------*\
         | Protocol v2 does not return anything, use device IP and   |

@@ -9,6 +9,9 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include <chrono>
+#include <thread>
+
 #include "CorsairPeripheralV2Controller.h"
 #include "StringUtils.h"
 
@@ -19,21 +22,24 @@ CorsairPeripheralV2Controller::CorsairPeripheralV2Controller(hid_device* dev_han
     dev                 = dev_handle;
     location            = path;
     device_name         = name;
+    device_index        = CORSAIR_V2_DEVICE_NOT_FOUND;
 
     /*---------------------------------------------------------*\
     | Get PID                                                   |
     |   If the PID is in the know wireless receivers list       |
     |   switch the write_cmd to talk to the device and retry    |
     \*---------------------------------------------------------*/
-    unsigned int pid    = GetAddress(0x12);
+    unsigned int pid    = GetAddressRetry(0x12);
 
     switch(pid)
     {
         case CORSAIR_SLIPSTREAM_WIRELESS_PID1:
         case CORSAIR_SLIPSTREAM_WIRELESS_V2_PID1:
         case CORSAIR_SLIPSTREAM_WIRELESS_PID2:
+        case CORSAIR_SLIPSTREAM_M75_PID:
+        case CORSAIR_SLIPSTREAM_IRONCLAW_SE_PID:
             write_cmd   = CORSAIR_V2_WRITE_WIRELESS_ID;
-            pid         = GetAddress(0x12);
+            pid         = GetAddressRetry(0x12);
             break;
 
         case CORSAIR_K57_RGB_WIRED_PID:
@@ -62,10 +68,7 @@ CorsairPeripheralV2Controller::CorsairPeripheralV2Controller(hid_device* dev_han
     buffer[2] = CORSAIR_V2_CMD_GET;
     buffer[3] = 0x11;
     hid_write(dev, buffer, CORSAIR_V2_WRITE_SIZE);
-    uint16_t result = hid_read_timeout(dev, buffer, CORSAIR_V2_PACKET_SIZE, CORSAIR_V2_TIMEOUT);
-    result++;
-    pkt_sze = std::max(result, (uint16_t)CORSAIR_V2_WRITE_SIZE);
-    LOG_DEBUG("[%s] Packet length set to %d", device_name.c_str(), pkt_sze);
+    hid_read_timeout(dev, buffer, CORSAIR_V2_PACKET_SIZE, CORSAIR_V2_TIMEOUT);
 
     /*---------------------------------------------------------*\
     | NB: If the device is not found in the device list         |
@@ -88,38 +91,80 @@ CorsairPeripheralV2Controller::CorsairPeripheralV2Controller(hid_device* dev_han
         }
     }
 
+    /*---------------------------------------------------------*\
+    | Unknown PID                                               |
+    |   Leave device_index at CORSAIR_V2_DEVICE_NOT_FOUND so    |
+    |   GetDeviceData() returns nullptr and the detector drops  |
+    |   the device, rather than building an RGBController on    |
+    |   top of an out of range index.                           |
+    \*---------------------------------------------------------*/
     if(not_found)
     {
         LOG_ERROR("[%s] device capabilities not found. Please creata a new device request.",
                   device_name.c_str());
+        return;
     }
 
     /*---------------------------------------------------------*\
     | Check lighting control endpoints                          |
     |   If lighting control endpoint 2 is unavailable           |
     |   then use endpoint 1.                                    |
+    |   NB: the K100 answers both endpoints, but its software   |
+    |   direct lighting only renders through endpoint 2, so     |
+    |   it must stay on CORSAIR_V2_LIGHT_CTRL2.                 |
     \*---------------------------------------------------------*/
     if(light_ctrl == CORSAIR_V2_LIGHT_CTRL2)
     {
-        result = StartTransaction(0);
-        if(result > 0)
+        switch(pid)
         {
-            light_ctrl = CORSAIR_V2_LIGHT_CTRL1;
-            StartTransaction(0);
+            case CORSAIR_K100_OPTICAL_V1_PID:
+            case CORSAIR_K100_OPTICAL_V2_PID:
+            case CORSAIR_K100_MXRED_PID:
+                LOG_DEBUG("[%s] Lighting Endpoint pinned to %02X for K100", device_name.c_str(), light_ctrl);
+                break;
+
+            default:
+                uint8_t result  = StartTransaction(0);
+                if(result > 0)
+                {
+                    light_ctrl = CORSAIR_V2_LIGHT_CTRL1;
+                    StartTransaction(0);
+                }
+                StopTransaction(0);
+                LOG_DEBUG("[%s] Lighting Endpoint set to %02X", device_name.c_str(), light_ctrl);
+                break;
         }
-        StopTransaction(0);
-        LOG_DEBUG("[%s] Lighting Endpoint set to %02X", device_name.c_str(), light_ctrl);
     }
 }
 
 CorsairPeripheralV2Controller::~CorsairPeripheralV2Controller()
 {
+    /*---------------------------------------------------------*\
+    | Hand rendering back to the device's onboard firmware      |
+    |   before releasing it.  Some devices (e.g. K70 Core RGB)  |
+    |   stop generating onboard input events (e.g. the volume   |
+    |   knob) while left in software render mode, and the mode  |
+    |   persists until the next USB enumeration if it is never  |
+    |   reverted.                                               |
+    \*---------------------------------------------------------*/
+    SetRenderMode(CORSAIR_V2_MODE_HW);
+
     hid_close(dev);
 }
 
 const corsair_v2_device* CorsairPeripheralV2Controller::GetDeviceData()
 {
+    if(!IsDeviceSupported())
+    {
+        return nullptr;
+    }
+
     return corsair_v2_device_list[device_index];
+}
+
+bool CorsairPeripheralV2Controller::IsDeviceSupported()
+{
+    return device_index < CORSAIR_V2_DEVICE_COUNT;
 }
 
 std::string CorsairPeripheralV2Controller::GetDeviceLocation()
@@ -216,6 +261,34 @@ unsigned int CorsairPeripheralV2Controller::GetKeyboardLayout()
     return GetAddress(0x41);
 }
 
+/*---------------------------------------------------------*\
+| GetAddress returns NA when the device answers with a      |
+|   protocol error, and a receiver whose device has not     |
+|   woken answers zero.  Straight after enumeration both    |
+|   are normal, so poll before treating either as final.    |
+\*---------------------------------------------------------*/
+unsigned int CorsairPeripheralV2Controller::GetAddressRetry(uint8_t address)
+{
+    unsigned int value = NA;
+
+    for(unsigned int attempt = 0; attempt < CORSAIR_V2_PID_RETRIES; attempt++)
+    {
+        value = GetAddress(address);
+
+        if(value != NA && value != 0)
+        {
+            return value;
+        }
+
+        if(attempt + 1 < CORSAIR_V2_PID_RETRIES)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(CORSAIR_V2_PID_RETRY_DELAY));
+        }
+    }
+
+    return value;
+}
+
 unsigned int CorsairPeripheralV2Controller::GetAddress(uint8_t address)
 {
     uint8_t buffer[CORSAIR_V2_WRITE_SIZE];
@@ -297,7 +370,7 @@ void CorsairPeripheralV2Controller::ClearPacketBuffer()
 
     do
     {
-        result = hid_read_timeout(dev, buffer, pkt_sze, CORSAIR_V2_TIMEOUT_SHORT);
+        result = hid_read_timeout(dev, buffer, CORSAIR_V2_WRITE_SIZE, CORSAIR_V2_TIMEOUT_SHORT);
     }
     while(result > 0);
 }
@@ -309,7 +382,9 @@ void CorsairPeripheralV2Controller::SetLEDs(uint8_t *data, uint16_t data_size)
     uint16_t remaining      = data_size;
 
     uint8_t buffer[CORSAIR_V2_PACKET_SIZE];
+    uint8_t response[CORSAIR_V2_PACKET_SIZE];
     memset(buffer, 0, CORSAIR_V2_PACKET_SIZE);
+    memset(response, 0, CORSAIR_V2_PACKET_SIZE);
 
     ClearPacketBuffer();
     StartTransaction(0);
@@ -325,7 +400,7 @@ void CorsairPeripheralV2Controller::SetLEDs(uint8_t *data, uint16_t data_size)
     /*---------------------------------------------------------*\
     | Check if the data needs more than 1 packet                |
     \*---------------------------------------------------------*/
-    uint16_t copy_bytes     = pkt_sze - offset1;
+    uint16_t copy_bytes     = CORSAIR_V2_WRITE_SIZE - offset1;
     if(remaining < copy_bytes)
     {
         copy_bytes          = remaining;
@@ -333,16 +408,24 @@ void CorsairPeripheralV2Controller::SetLEDs(uint8_t *data, uint16_t data_size)
 
     memcpy(&buffer[offset1], &data[0], copy_bytes);
 
-    hid_write(dev, buffer, pkt_sze);
+    hid_write(dev, buffer, CORSAIR_V2_WRITE_SIZE);
 
     if(!skip_reads)
     {
-        hid_read_timeout(dev, buffer, pkt_sze, CORSAIR_V2_TIMEOUT_SHORT);
+        /*-----------------------------------------------------*\
+        | Some devices (e.g. K100) drop packets that arrive     |
+        | back to back.  Wait for the transaction response      |
+        | before sending the next packet.                       |
+        \*-----------------------------------------------------*/
+        if(hid_read_timeout(dev, response, CORSAIR_V2_WRITE_SIZE, CORSAIR_V2_TIMEOUT_SHORT) <= 0)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(CORSAIR_V2_WRITE_PACE));
+        }
     }
 
     remaining              -= copy_bytes;
     buffer[2]               = CORSAIR_V2_CMD_BLK_WN;
-    copy_bytes              = pkt_sze - offset2;
+    copy_bytes              = CORSAIR_V2_WRITE_SIZE - offset2;
 
     /*---------------------------------------------------------*\
     | Send the remaining packets                                |
@@ -358,12 +441,14 @@ void CorsairPeripheralV2Controller::SetLEDs(uint8_t *data, uint16_t data_size)
 
         memcpy(&buffer[offset2], &data[index], copy_bytes);
 
-        hid_write(dev, buffer, pkt_sze);
+        hid_write(dev, buffer, CORSAIR_V2_WRITE_SIZE);
 
-        if(!skip_reads)
-        {
-            hid_read_timeout(dev, buffer, pkt_sze, CORSAIR_V2_TIMEOUT_SHORT);
-        }
+        /*-----------------------------------------------------*\
+        | Pace the transfer: the device does not acknowledge    |
+        |   continuation packets, so a short sleep keeps the    |
+        |   MCU from being flooded.                             |
+        \*-----------------------------------------------------*/
+        std::this_thread::sleep_for(std::chrono::milliseconds(CORSAIR_V2_WRITE_PACE));
 
         remaining          -= copy_bytes;
     }

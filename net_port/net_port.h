@@ -41,6 +41,7 @@
 #define INVALID_SOCKET -1
 #define SOCKET_ERROR -1
 #define SD_RECEIVE SHUT_RD
+#define SD_BOTH SHUT_RDWR
 #endif
 
 //Network Port Class
@@ -60,7 +61,7 @@ public:
     bool udp_client(const char* client_name, const char * port);
     bool udp_client(const char * client_name, const char * send_port, const char * recv_port);
     bool tcp_client(const char* client_name, const char * port);
-    bool tcp_client_connect();
+    bool tcp_client_connect(unsigned int timeout_ms = 4000);
 
     //Function to open a server
     bool        tcp_server(const char * port);
@@ -75,6 +76,8 @@ public:
 
     //Function to write data to the serial port
     int udp_write(char * buffer, int length);
+    //Write to a one-off destination without changing the port's own destination
+    int udp_write_to(const char * address, const char * port, char * buffer, int length);
     int tcp_write(char * buffer, int length);
     int tcp_client_write(char * buffer, int length);
 

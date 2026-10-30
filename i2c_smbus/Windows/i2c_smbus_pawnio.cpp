@@ -68,7 +68,22 @@ s32 piix4_port_sel(HANDLE pawnio_handle, s32 port)
     /*-----------------------------------------------------*\
     | Execute PIIX4 port_sel ioctl                          |
     \*-----------------------------------------------------*/
+    HANDLE access_handle = CreateMutexA(NULL, FALSE, GLOBAL_SMBUS_MUTEX_NAME);
+    if(access_handle == NULL)
+    {
+        return -EIO;
+    }
+    DWORD wait_status = WaitForSingleObject(access_handle, INFINITE);
+    if(wait_status != WAIT_OBJECT_0 && wait_status != WAIT_ABANDONED)
+    {
+        CloseHandle(access_handle);
+        return -EIO;
+    }
+
     status = pawnio_execute(pawnio_handle, "ioctl_piix4_port_sel", in, in_size, out, 1, &return_size);
+
+    ReleaseMutex(access_handle);
+    CloseHandle(access_handle);
 
     return(status ? -EIO : 0);
 }
@@ -89,7 +104,7 @@ s32 set_sleep_mode(HANDLE pawnio_handle, s32 sleep_mode)
     return(status ? -EIO : 0);
 }
 
-i2c_smbus_pawnio::i2c_smbus_pawnio(HANDLE handle, std::string name)
+i2c_smbus_pawnio::i2c_smbus_pawnio(HANDLE handle, std::string name, unsigned int index)
 {
     /*-----------------------------------------------------*\
     | Store bus information                                 |
@@ -98,7 +113,7 @@ i2c_smbus_pawnio::i2c_smbus_pawnio(HANDLE handle, std::string name)
     \*-----------------------------------------------------*/
     this->handle                = handle;
     this->name                  = name;
-    this->recovery_port         = -1;
+    this->recovery_port         = (int)index;
 
     this->lock_timeout_ms       = SMBUS_LOCK_DEFAULT_TIMEOUT_MS;
     this->lock_timeouts         = 0;
@@ -139,7 +154,7 @@ i2c_smbus_pawnio::i2c_smbus_pawnio(HANDLE handle, std::string name)
         name_str[7]                 = (char)((out[0] & 0xFF00000000000000) >> 56);
         name_str[8]                 = 0;
 
-        strncpy(this->info.device_name, name_str, 512 );
+        snprintf(this->info.device_name, 512, "PawnIO SMBus %s %d", name_str, index);
     }
 
     /*-----------------------------------------------------*\
@@ -412,7 +427,7 @@ void i2c_smbus_pawnio::RecoverBus()
     {
         bin = "SmbusNCT6793.bin";
     }
-    else if(name == "Intel Skylake IMC")
+    else if(name.compare(0, 10, "SkylakeIMC") == 0)
     {
         bin = "SmbusIntelSkylakeIMC.bin";
     }
@@ -426,11 +441,11 @@ void i2c_smbus_pawnio::RecoverBus()
         | port, so re-select the port this bus was created |
         | with.                                            |
         \*-------------------------------------------------*/
-        if(name == "piix4" && recovery_port >= 0)
+        if(name.compare(0, 5, "piix4") == 0 && recovery_port >= 0)
         {
             piix4_port_sel(new_handle, recovery_port);
         }
-        else if(name == "Intel Skylake IMC" && recovery_port >= 0)
+        else if(name.compare(0, 10, "SkylakeIMC") == 0 && recovery_port >= 0)
         {
             imc_index_sel(new_handle, recovery_port);
         }
@@ -591,7 +606,7 @@ bool i2c_smbus_pawnio_detect()
     {
         bus_detected = true;
 
-        bus = new i2c_smbus_pawnio(pawnio_handle, "i801");
+        bus = new i2c_smbus_pawnio(pawnio_handle, "i801", 0);
         DetectionManager::get()->RegisterI2CBus(bus);
     }
 
@@ -600,16 +615,20 @@ bool i2c_smbus_pawnio_detect()
     \*-----------------------------------------------------*/
     if(i2c_smbus_pawnio::start_pawnio("SmbusPIIX4.bin", &pawnio_handle) == S_OK)
     {
-        bus_detected = true;
-
         /*-------------------------------------------------*\
-        | Select port 0                                     |
+        | Select port 0 before registering this interface   |
         \*-------------------------------------------------*/
-        piix4_port_sel(pawnio_handle, 0);
-
-        bus = new i2c_smbus_pawnio(pawnio_handle, "piix4");
-        bus->SetRecoveryPort(0);
-        DetectionManager::get()->RegisterI2CBus(bus);
+        if(piix4_port_sel(pawnio_handle, 0) == 0)
+        {
+            bus_detected = true;
+            bus = new i2c_smbus_pawnio(pawnio_handle, "piix4_0", 0);
+            DetectionManager::get()->RegisterI2CBus(bus);
+        }
+        else
+        {
+            LOG_WARNING("[PawnIO] Failed to select PIIX4 port 0; interface not registered");
+            pawnio_close(pawnio_handle);
+        }
     }
 
     /*-----------------------------------------------------*\
@@ -617,16 +636,20 @@ bool i2c_smbus_pawnio_detect()
     \*-----------------------------------------------------*/
     if(i2c_smbus_pawnio::start_pawnio("SmbusPIIX4.bin", &pawnio_handle) == S_OK)
     {
-        bus_detected = true;
-
         /*-------------------------------------------------*\
-        | Select port 1                                     |
+        | Select port 1 before registering this interface   |
         \*-------------------------------------------------*/
-        piix4_port_sel(pawnio_handle, 1);
-
-        bus = new i2c_smbus_pawnio(pawnio_handle, "piix4");
-        bus->SetRecoveryPort(1);
-        DetectionManager::get()->RegisterI2CBus(bus);
+        if(piix4_port_sel(pawnio_handle, 1) == 0)
+        {
+            bus_detected = true;
+            bus = new i2c_smbus_pawnio(pawnio_handle, "piix4_1", 1);
+            DetectionManager::get()->RegisterI2CBus(bus);
+        }
+        else
+        {
+            LOG_WARNING("[PawnIO] Failed to select PIIX4 port 1; interface not registered");
+            pawnio_close(pawnio_handle);
+        }
     }
 
     /*-----------------------------------------------------*\
@@ -636,7 +659,7 @@ bool i2c_smbus_pawnio_detect()
     {
         bus_detected = true;
 
-        bus = new i2c_smbus_pawnio(pawnio_handle, "NCT6793");
+        bus = new i2c_smbus_pawnio(pawnio_handle, "NCT6793", 0);
         DetectionManager::get()->RegisterI2CBus(bus);
     }
 
@@ -649,8 +672,7 @@ bool i2c_smbus_pawnio_detect()
 
         imc_index_sel(pawnio_handle, 0);
 
-        bus = new i2c_smbus_pawnio(pawnio_handle, "Intel Skylake IMC");
-        bus->SetRecoveryPort(0);
+        bus = new i2c_smbus_pawnio(pawnio_handle, "SkylakeIMC_0", 0);
         DetectionManager::get()->RegisterI2CBus(bus);
     }
 
@@ -663,8 +685,7 @@ bool i2c_smbus_pawnio_detect()
 
         imc_index_sel(pawnio_handle, 1);
 
-        bus = new i2c_smbus_pawnio(pawnio_handle, "Intel Skylake IMC");
-        bus->SetRecoveryPort(1);
+        bus = new i2c_smbus_pawnio(pawnio_handle, "SkylakeIMC_1", 1);
         DetectionManager::get()->RegisterI2CBus(bus);
     }
 

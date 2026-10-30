@@ -124,6 +124,7 @@
 #define RAZER_HUNTSMAN_V2_PID                           0x026C
 #define RAZER_HUNTSMAN_V3_PRO_PID                       0x02A6
 #define RAZER_HUNTSMAN_V3_PRO_TKL_WHITE_PID             0x02A7
+#define RAZER_HUNTSMAN_V3_HE_MAGNETIC_MINI_PID          0x02E4
 #define RAZER_ORBWEAVER_CHROMA_PID                      0x0207
 #define RAZER_ORNATA_CHROMA_PID                         0x021E
 #define RAZER_ORNATA_CHROMA_V2_PID                      0x025D
@@ -164,6 +165,8 @@
 #define RAZER_BASILISK_V3_PRO_35K_PG_BLUETOOTH_PID      0x00D8
 #define RAZER_BASILISK_V3_PRO_BLUETOOTH_PID             0x00AC
 #define RAZER_BASILISK_V3_X_HYPERSPEED_PID              0x00B9
+#define RAZER_BASILISK_V4_PRO_WIRED_PID                 0x00E2
+#define RAZER_BASILISK_V4_PRO_WIRELESS_PID              0x00E3
 #define RAZER_COBRA_PID                                 0x00A3
 #define RAZER_COBRA_PRO_WIRED_PID                       0x00AF
 #define RAZER_COBRA_PRO_WIRELESS_PID                    0x00B0
@@ -212,6 +215,8 @@
 #define RAZER_NAGA_PRO_WIRELESS_PID                     0x0090
 #define RAZER_NAGA_PRO_V2_WIRED_PID                     0x00A7
 #define RAZER_NAGA_PRO_V2_WIRELESS_PID                  0x00A8
+#define RAZER_NAGA_PRO_V3_WIRED_PID                     0x00E7
+#define RAZER_NAGA_PRO_V3_WIRELESS_PID                  0x00E8
 #define RAZER_OROCHI_2011_PID                           0x0013
 #define RAZER_OROCHI_2013_PID                           0x0039
 #define RAZER_OROCHI_CHROMA_PID                         0x0048
@@ -295,6 +300,7 @@ typedef struct
     device_type                         type;
     unsigned char                       matrix_type;
     unsigned char                       transaction_id;
+    unsigned char                       led_id;
     unsigned int                        rows;
     unsigned int                        cols;
     const razer_zone*                   zones[RAZER_MAX_ZONES];

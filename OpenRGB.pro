@@ -15,6 +15,7 @@ QT +=                                                                           
 #-----------------------------------------------------------------------------------------------#
 CONFIG +=   c++17                                                                               \
             silent                                                                              \
+            precompile_header                                                                   \
 
 !CONFIG(headless) {
     QT += gui
@@ -31,8 +32,8 @@ CONFIG(headless) {
 #-----------------------------------------------------------------------------------------------#
 # Application Configuration                                                                     #
 #-----------------------------------------------------------------------------------------------#
-MAJOR       = 0
-MINOR       = 9
+MAJOR       = 1
+MINOR       = 1
 SUFFIX      = git
 
 SHORTHASH   = $$system("git rev-parse --short=7 HEAD")
@@ -192,6 +193,7 @@ HEADERS +=                                                                      
     Colors.h                                                                                    \
     qt/hsv.h                                                                                    \
     dependencies/json/nlohmann/json.hpp                                                         \
+    fair_mutex.h                                                                                \
     JsonUtils.h                                                                                 \
     LogManager.h                                                                                \
     NetworkClient.h                                                                             \
@@ -313,6 +315,8 @@ SOURCES +=                                                                      
     OpenRGBPluginAPI.cpp                                                                        \
     PluginManager.cpp                                                                           \
 
+PRECOMPILED_HEADER += precompiled_header.h
+
 !CONFIG(headless):RESOURCES +=                                                                  \
     qt/resources.qrc                                                                            \
 
@@ -380,6 +384,20 @@ win32:INCLUDEPATH +=                                                            
     wmi/                                                                                        \
 
 win32:SOURCES += $$CONTROLLER_CPP_WINDOWS
+
+#-----------------------------------------------------------------------------------------------#
+# Exclude controllers that depend on PawnIO from the 32-bit BUILDDATE_STRING                    #
+#-----------------------------------------------------------------------------------------------#
+win32:!contains(QMAKE_TARGET.arch, x86_64) {
+    win32:SOURCES -=                                                                            \
+        Controllers/ValveSteamMachineController/RGBController_ValveSteamMachine_Windows_Linux.cpp \
+        Controllers/ValveSteamMachineController/ValveSteamMachineController_Windows.cpp         \
+        Controllers/ValveSteamMachineController/ValveSteamMachineControllerDetect_Windows.cpp   \
+
+    win32:HEADERS -=                                                                            \
+        Controllers/ValveSteamMachineController/RGBController_ValveSteamMachine_Windows_Linux.h \
+        Controllers/ValveSteamMachineController/ValveSteamMachineController_Windows.h           \
+}
 
 win32:SOURCES +=                                                                                \
     dependencies/hueplusplus-1.2.0/src/WinHttpHandler.cpp                                       \
@@ -491,6 +509,7 @@ win32:contains(QMAKE_TARGET.arch, x86_64) {
     copydata.commands += $(COPY_FILE) \"$$shell_path($$PWD/dependencies/PawnIO/modules/SmbusIntelSkylakeIMC.bin     )\" \"$$shell_path($$DESTDIR)\" $$escape_expand(\n\t)
     copydata.commands += $(COPY_FILE) \"$$shell_path($$PWD/dependencies/PawnIO/modules/SmbusNCT6793.bin             )\" \"$$shell_path($$DESTDIR)\" $$escape_expand(\n\t)
     copydata.commands += $(COPY_FILE) \"$$shell_path($$PWD/dependencies/PawnIO/modules/LpcIO.bin                    )\" \"$$shell_path($$DESTDIR)\" $$escape_expand(\n\t)
+    copydata.commands += $(COPY_FILE) \"$$shell_path($$PWD/dependencies/PawnIO/modules/LedsValve.bin                )\" \"$$shell_path($$DESTDIR)\" $$escape_expand(\n\t)
     first.depends = $(first) copydata
     export(first.depends)
     export(copydata.commands)
@@ -523,19 +542,45 @@ contains(QMAKE_PLATFORM, linux) {
     HEADERS +=                                                                                  \
     dependencies/NVFC/nvapi.h                                                                   \
     i2c_smbus/Linux/i2c_smbus_linux.h                                                           \
-    AutoStart/AutoStart-Linux.h                                                                 \
     SPDAccessor/EE1004Accessor_Linux.h                                                          \
     SPDAccessor/SPD5118Accessor_Linux.h                                                         \
     SuspendResume/SuspendResume_Linux_FreeBSD.h                                                 \
     super_io/super_io.h                                                                         \
 
+    #-------------------------------------------------------------------------------------------#
+    # AutoStart implementation - Flatpak uses portal-based autostart, Linux uses desktop files  #
+    #   Auto-detect Flatpak build environment via /.flatpak-info file                           #
+    #-------------------------------------------------------------------------------------------#
+    exists(/.flatpak-info) {
+        HEADERS += AutoStart/AutoStart-Flatpak.h
+        DEFINES += FLATPAK_BUILD
+        PKGCONFIG += gio-2.0
+    } else {
+        HEADERS += AutoStart/AutoStart-Linux.h
+    }
+
     INCLUDEPATH +=                                                                              \
     dependencies/NVFC                                                                           \
     i2c_smbus/Linux                                                                             \
-    /usr/include/mbedtls/                                                                       \
+
+    #-------------------------------------------------------------------------------------------#
+    # mbedtls 3.x packages install to /usr/include/mbedtls3 and /usr/lib/mbedtls3 to            #
+    #   avoid conflicting with other mbedtls versions. Prefer the mbedtls3 paths since          #
+    #   OpenRGB depends on mbedtls 3.x and will not work with mbedtls 4.x.                      #
+    #-------------------------------------------------------------------------------------------#
+    exists(/usr/include/mbedtls3) {
+        INCLUDEPATH += /usr/include/mbedtls3/
+    } else {
+        INCLUDEPATH += /usr/include/mbedtls/
+    }
+
+    exists(/usr/lib/mbedtls3) {
+        LIBS += -L/usr/lib/mbedtls3/
+    } else {
+        LIBS += -L/usr/lib/mbedtls/
+    }
 
     LIBS +=                                                                                     \
-    -L/usr/lib/mbedtls/                                                                         \
     -lmbedx509                                                                                  \
     -lmbedtls                                                                                   \
     -lmbedcrypto                                                                                \
@@ -578,12 +623,21 @@ contains(QMAKE_PLATFORM, linux) {
     i2c_smbus/Linux/i2c_smbus_linux.cpp                                                         \
     scsiapi/scsiapi_linux.c                                                                     \
     serial_port/find_usb_serial_port_linux.cpp                                                  \
-    AutoStart/AutoStart-Linux.cpp                                                               \
     SPDAccessor/EE1004Accessor_Linux.cpp                                                        \
     SPDAccessor/SPD5118Accessor_Linux.cpp                                                       \
     SuspendResume/SuspendResume_Linux_FreeBSD.cpp                                               \
     startup/main_FreeBSD_Linux_MacOS.cpp                                                        \
     super_io/super_io.cpp                                                                       \
+
+    #-------------------------------------------------------------------------------------------#
+    # AutoStart implementation - Flatpak uses portal-based autostart, Linux uses desktop files  #
+    #   Auto-detect Flatpak build environment via /.flatpak-info file                           #
+    #-------------------------------------------------------------------------------------------#
+    exists(/.flatpak-info) {
+        SOURCES += AutoStart/AutoStart-Flatpak.cpp
+    } else {
+        SOURCES += AutoStart/AutoStart-Linux.cpp
+    }
 
     #-------------------------------------------------------------------------------------------#
     # Set up install paths                                                                      #
@@ -872,10 +926,6 @@ macx:contains(QMAKE_HOST.arch, x86_64) {
     DEFINES +=                                                                                  \
     _MACOSX_X86_X64                                                                             \
 }
-
-DISTFILES += \
-    debian/openrgb-udev.postinst \
-    debian/openrgb.postinst
 
 #-----------------------------------------------------------------------------------------------#
 # Print build configuration                                                                     #

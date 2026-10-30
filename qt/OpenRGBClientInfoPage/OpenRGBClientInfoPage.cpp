@@ -139,6 +139,11 @@ void OpenRGBClientInfoPage::UpdateInfo()
         }
 
         /*-----------------------------------------------------*\
+        | Determine if this client is the local client          |
+        \*-----------------------------------------------------*/
+        bool        local_client    = (ResourceManager::get()->GetClients()[client_idx] == ResourceManager::get()->GetLocalClient());
+
+        /*-----------------------------------------------------*\
         | Create the top level tree widget items                |
         \*-----------------------------------------------------*/
         QTreeWidgetItem* new_top_item = new QTreeWidgetItem(ui->ClientTree);
@@ -147,16 +152,21 @@ void OpenRGBClientInfoPage::UpdateInfo()
         | First column, display the server IP and optionally    |
         | the server name if it exists                          |
         \*-----------------------------------------------------*/
-        std::string server_name = ResourceManager::get()->GetClients()[client_idx]->GetServerName();
-        std::string ip          = ResourceManager::get()->GetClients()[client_idx]->GetIP();
+        std::string server_hostname = ResourceManager::get()->GetClients()[client_idx]->GetServerHostname();
+        std::string server_name     = ResourceManager::get()->GetClients()[client_idx]->GetServerName();
+        std::string ip              = ResourceManager::get()->GetClients()[client_idx]->GetIP();
 
         if(server_name == "")
         {
             new_top_item->setText(0, QString::fromStdString(ip));
         }
-        else
+        else if(server_hostname == "")
         {
             new_top_item->setText(0, QString::fromStdString(ip + ": " + server_name));
+        }
+        else
+        {
+            new_top_item->setText(0, QString::fromStdString(ip + ": " + server_name + " (" + server_hostname + ")"));
         }
 
         /*-----------------------------------------------------*\
@@ -167,49 +177,64 @@ void OpenRGBClientInfoPage::UpdateInfo()
         /*-----------------------------------------------------*\
         | Create the save checkbox                              |
         \*-----------------------------------------------------*/
-        QCheckBox* checkbox_save                = new QCheckBox( "" );
-        ui->ClientTree->setItemWidget(new_top_item, 2, checkbox_save);
-        checkbox_save->setChecked(found);
+        if(!local_client)
+        {
+            QCheckBox* checkbox_save                = new QCheckBox( "" );
+            ui->ClientTree->setItemWidget(new_top_item, 2, checkbox_save);
+            checkbox_save->setChecked(found);
 
-        connect(checkbox_save, SIGNAL(clicked()), signalMapperSave, SLOT(map()));
+            connect(checkbox_save, SIGNAL(clicked()), signalMapperSave, SLOT(map()));
 
-        NetworkClientPointer * arg_save         = new NetworkClientPointer();
-        arg_save->net_client                    = ResourceManager::get()->GetClients()[client_idx];
-        arg_save->widget                        = checkbox_save;
+            NetworkClientPointer * arg_save         = new NetworkClientPointer();
+            arg_save->net_client                    = ResourceManager::get()->GetClients()[client_idx];
+            arg_save->widget                        = checkbox_save;
 
-        signalMapperSave->setMapping(checkbox_save, arg_save);
+            signalMapperSave->setMapping(checkbox_save, arg_save);
+        }
 
         /*-----------------------------------------------------*\
         | Create the rescan button if protocol version is 5 or  |
         | greater                                               |
         \*-----------------------------------------------------*/
-        if(ResourceManager::get()->GetClients()[client_idx]->GetProtocolVersion() >= 5)
+        if(!local_client)
         {
-            QPushButton* button_rescan              = new QPushButton(tr("Rescan Devices"));
-            ui->ClientTree->setItemWidget(new_top_item, 3, button_rescan);
+            if(ResourceManager::get()->GetClients()[client_idx]->GetProtocolVersion() >= 5)
+            {
+                QPushButton* button_rescan              = new QPushButton(tr("Rescan Devices"));
+                ui->ClientTree->setItemWidget(new_top_item, 3, button_rescan);
 
-            connect(button_rescan, SIGNAL(clicked()), signalMapperRescan, SLOT(map()));
+                connect(button_rescan, SIGNAL(clicked()), signalMapperRescan, SLOT(map()));
 
-            NetworkClientPointer * arg_rescan       = new NetworkClientPointer();
-            arg_rescan->net_client                  = ResourceManager::get()->GetClients()[client_idx];
-            arg_rescan->widget                      = button_rescan;
+                NetworkClientPointer * arg_rescan       = new NetworkClientPointer();
+                arg_rescan->net_client                  = ResourceManager::get()->GetClients()[client_idx];
+                arg_rescan->widget                      = button_rescan;
 
-            signalMapperRescan->setMapping(button_rescan, arg_rescan);
+                signalMapperRescan->setMapping(button_rescan, arg_rescan);
+            }
         }
 
         /*-----------------------------------------------------*\
-        | Create the disconnect button                          |
+        | Create the disconnect button.  If this client is the  |
+        | local client, disallow disconnecting.                 |
         \*-----------------------------------------------------*/
         QPushButton* button_disconnect          = new QPushButton(tr("Disconnect"));
         ui->ClientTree->setItemWidget(new_top_item, 4, button_disconnect);
 
-        connect(button_disconnect, SIGNAL(clicked()), signalMapperDisconnect, SLOT(map()));
+        if(local_client)
+        {
+            button_disconnect->setEnabled(false);
+            button_disconnect->setToolTip(tr("OpenRGB is in local client mode.  The local connection may not be disconnected."));
+        }
+        else
+        {
+            connect(button_disconnect, SIGNAL(clicked()), signalMapperDisconnect, SLOT(map()));
 
-        NetworkClientPointer * arg_disconnect   = new NetworkClientPointer();
-        arg_disconnect->net_client              = ResourceManager::get()->GetClients()[client_idx];
-        arg_disconnect->widget                  = button_disconnect;
+            NetworkClientPointer * arg_disconnect   = new NetworkClientPointer();
+            arg_disconnect->net_client              = ResourceManager::get()->GetClients()[client_idx];
+            arg_disconnect->widget                  = button_disconnect;
 
-        signalMapperDisconnect->setMapping(button_disconnect, arg_disconnect);
+            signalMapperDisconnect->setMapping(button_disconnect, arg_disconnect);
+        }
 
         /*-----------------------------------------------------*\
         | Add child items for each device in the client         |
@@ -242,14 +267,34 @@ void OpenRGBClientInfoPage::UpdateInfo()
                 {
                     case ZONE_TYPE_SINGLE:
                         zone_str.append("Single");
-                    break;
+                        break;
 
                     case ZONE_TYPE_LINEAR:
                         zone_str.append("Linear");
                         break;
 
+                    case ZONE_TYPE_LINEAR_LOOP:
+                        zone_str.append("Linear Loop");
+                        break;
+
                     case ZONE_TYPE_MATRIX:
                         zone_str.append("Matrix");
+                        break;
+
+                    case ZONE_TYPE_MATRIX_LOOP_X:
+                        zone_str.append("Matrix Loop X");
+                        break;
+
+                    case ZONE_TYPE_MATRIX_LOOP_Y:
+                        zone_str.append("Matrix Loop Y");
+                        break;
+
+                    case ZONE_TYPE_SEGMENTED:
+                        zone_str.append("Segmented");
+                        break;
+
+                    default:
+                        zone_str.append("Unknown");
                         break;
                 }
 

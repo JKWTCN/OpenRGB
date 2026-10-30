@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <string>
+
 /*---------------------------------------------------------------------*\
 | OpenRGB SDK protocol version                                          |
 |                                                                       |
@@ -29,6 +31,11 @@
 | Default Interface to bind to.                         |
 \*-----------------------------------------------------*/
 #define OPENRGB_SDK_HOST "127.0.0.1"
+
+/*-----------------------------------------------------*\
+| Default max packet size is 8MB                        |
+\*-----------------------------------------------------*/
+#define OPENRGB_SDK_MAX_PACKET_SIZE (1024 * 1024 * 8)
 
 /*-----------------------------------------------------*\
 | Default OpenRGB SDK port is 6742                      |
@@ -108,6 +115,8 @@ enum
     NET_PACKET_ID_SET_SERVER_NAME               = 51,   /* Send server name string to client                    */
     NET_PACKET_ID_SET_CLIENT_FLAGS              = 52,   /* Send client flags to server                          */
     NET_PACKET_ID_SET_SERVER_FLAGS              = 53,   /* Send server flags to client                          */
+    NET_PACKET_ID_SET_CLIENT_HOSTNAME           = 54,   /* Send client hostname string to server                */
+    NET_PACKET_ID_SET_SERVER_HOSTNAME           = 55,   /* Send server hostname string to client                */
 
     /*----------------------------------------------------------------------------------------------------------*\
     | Detection functions                                                                                        |
@@ -198,6 +207,8 @@ enum
 
     NET_PACKET_ID_RGBCONTROLLER_SIGNALUPDATE        = 1150, /* RGBController::SignalUpdate()                    */
 };
+
+std::string GetHostname();
 
 void InitNetPacketHeader
     (

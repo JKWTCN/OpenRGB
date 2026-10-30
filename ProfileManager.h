@@ -78,11 +78,14 @@ public:
     ProfileManager(const filesystem::path& config_dir);
     ~ProfileManager();
 
+    void                        ApplyActiveProfilePluginData();
+
     void                        ClearActiveProfile();
 
     void                        DeleteProfile(std::string profile_name);
 
     std::string                 GetActiveProfile();
+    std::vector<RGBController*> GetControllerListFromLegacyProfile(std::string profile_name, bool sizes);
     std::vector<RGBController*> GetControllerListFromProfileJson(nlohmann::json profile_json);
     std::vector<RGBController*> GetControllerListFromProfileName(std::string profile_name);
     std::vector<RGBController*> GetControllerListFromSavedConfiguration();
@@ -92,6 +95,8 @@ public:
     bool                        LoadAutoProfileExit();
     bool                        LoadAutoProfileOpen();
     bool                        LoadAutoProfileResume();
+    bool                        LoadAutoProfileServiceShutdown();
+    bool                        LoadAutoProfileServiceStartup();
     bool                        LoadAutoProfileSuspend();
 
     bool                        LoadControllerFromListWithOptions
@@ -110,6 +115,8 @@ public:
     void                        OnProfileAboutToLoad();
     void                        OnProfileLoaded(std::string profile_json_string);
 
+    void                        MigrateLegacyProfiles();
+
     /*-----------------------------------------------------*\
     | Callback Registration Functions                       |
     \*-----------------------------------------------------*/
@@ -122,6 +129,7 @@ public:
     bool                        SaveProfile(std::string profile_name);
     bool                        SaveProfileCustom(std::string profile_name, std::vector<RGBController*> controllers, RGBColor base_color, bool base_color_enabled, std::vector<std::string> enabled_plugins);
     bool                        SaveProfileFromJSON(nlohmann::json profile_json);
+    bool                        SaveProfileFromPlugin(std::string profile_name, std::string plugin_name, nlohmann::json plugin_data);
     bool                        SaveConfiguration();
 
     void                        SetActiveProfile(std::string profile_name);
@@ -150,6 +158,8 @@ private:
     filesystem::path            configuration_directory;
     filesystem::path            profile_directory;
 
+    std::mutex                  configuration_save_mutex;
+    
     /*-----------------------------------------------------*\
     | ProfileManager Callbacks                              |
     \*-----------------------------------------------------*/
@@ -191,4 +201,6 @@ private:
                                     );
 
     nlohmann::json              ReadProfileFileJSON(filesystem::path profile_filepath);
+
+    void                        RenameLegacyProfile(std::string profile_name, bool sizes);
 };

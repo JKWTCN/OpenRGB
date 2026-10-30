@@ -18,6 +18,8 @@
 #include <condition_variable>
 #include <mutex>
 
+#include "fair_mutex.h"
+
 typedef unsigned char   u8;
 typedef unsigned short  u16;
 typedef unsigned int    u32;
@@ -128,7 +130,7 @@ public:
     virtual void RecoverBus() { }
 
 private:
-    std::mutex              i2c_smbus_xfer_mutex;
+    fair_mutex              i2c_smbus_xfer_mutex;
 
 };
 

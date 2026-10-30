@@ -19,16 +19,23 @@
 \*---------------------------------------------------------*/
 
 #include <cstring>
+#include <mutex>
+#include <thread>
 #include "LogManager.h"
 #include "RGBController.h"
 #include "StringUtils.h"
+
+/*---------------------------------------------------------*\
+| Upper bound for WaitForDeviceUpdate(), in milliseconds    |
+\*---------------------------------------------------------*/
+#define DEVICE_UPDATE_WAIT_TIMEOUT_MS   60000
 
 /*---------------------------------------------------------*\
 | Macros for copying data fields from set descriptor buffer |
 | while ensuring we don't access out of bounds              |
 \*---------------------------------------------------------*/
 #define COPY_DATA_FIELD(data_ptr, data_start, field)                                \
-    if((unsigned)(data_ptr + sizeof(field) - data_start) <= (unsigned)data_size)    \
+    if((size_t)(data_ptr + sizeof(field) - data_start) <= (size_t)data_size)        \
     {                                                                               \
         memcpy(&field, data_ptr, sizeof(field));                                    \
         data_ptr += sizeof(field);                                                  \
@@ -39,7 +46,7 @@
     }                                                                               \
 
 #define COPY_DATA_FIELD_UNLOCK(data_ptr, data_start, field, controller)             \
-    if((unsigned)(data_ptr + sizeof(field) - data_start) <= (unsigned)data_size)    \
+    if((size_t)(data_ptr + sizeof(field) - data_start) <= (size_t)data_size)        \
     {                                                                               \
         memcpy(&field, data_ptr, sizeof(field));                                    \
         data_ptr += sizeof(field);                                                  \
@@ -51,7 +58,7 @@
     }                                                                               \
 
 #define COPY_STRING_FIELD(data_ptr, data_start, length, field)                      \
-    if((unsigned)(data_ptr + length - data_start) <= (unsigned)data_size)           \
+    if((size_t)(data_ptr + length - data_start) <= (size_t)data_size)               \
     {                                                                               \
         field.assign((char *)data_ptr, length);                                     \
         field = StringUtils::remove_null_terminating_chars(field);                  \
@@ -63,7 +70,7 @@
     }                                                                               \
 
 #define COPY_STRING_FIELD_UNLOCK(data_ptr, data_start, length, field, controller)   \
-    if((unsigned)(data_ptr + length - data_start) <= (unsigned)data_size)           \
+    if((size_t)(data_ptr + length - data_start) <= (size_t)data_size)               \
     {                                                                               \
         field.assign((char *)data_ptr, length);                                     \
         field = StringUtils::remove_null_terminating_chars(field);                  \
@@ -92,9 +99,13 @@ RGBController::RGBController()
     flags               = 0;
     type                = DEVICE_TYPE_UNKNOWN;
 
+    SignalCalls         = 0;
+    SignalShutdown      = false;
+
     /*-----------------------------------------------------*\
     | Initialize device thread                              |
     \*-----------------------------------------------------*/
+    DeviceCallActive    = false;
     DeviceThreadRunning = true;
     DeviceInitialized = false;
     DeviceCallThread = new std::thread(&RGBController::DeviceCallThreadFunction, this);
@@ -1080,7 +1091,8 @@ void RGBController::SetZoneModeDirection(unsigned int zone, unsigned int mode, u
     && (mode < zones[zone].modes.size())
     && (((zones[zone].modes[mode].flags & MODE_FLAG_HAS_DIRECTION_HV) && ((direction == MODE_DIRECTION_HORIZONTAL) || (direction == MODE_DIRECTION_VERTICAL)))
      || ((zones[zone].modes[mode].flags & MODE_FLAG_HAS_DIRECTION_LR) && ((direction == MODE_DIRECTION_LEFT) || (direction == MODE_DIRECTION_RIGHT)))
-     || ((zones[zone].modes[mode].flags & MODE_FLAG_HAS_DIRECTION_UD) && ((direction == MODE_DIRECTION_UP) || (direction == MODE_DIRECTION_DOWN)))))
+     || ((zones[zone].modes[mode].flags & MODE_FLAG_HAS_DIRECTION_UD) && ((direction == MODE_DIRECTION_UP) || (direction == MODE_DIRECTION_DOWN)))
+     || ((zones[zone].modes[mode].flags & MODE_FLAG_HAS_DIRECTION_DIAG) && (direction >= MODE_DIRECTION_UP_LEFT) && (direction <= MODE_DIRECTION_DOWN_RIGHT))))
     {
         zones[zone].modes[mode].direction = direction;
     }
@@ -1413,7 +1425,8 @@ void RGBController::SetModeDirection(unsigned int mode, unsigned int direction)
     if((mode < modes.size())
     && (((modes[mode].flags & MODE_FLAG_HAS_DIRECTION_HV) && ((direction == MODE_DIRECTION_HORIZONTAL) || (direction == MODE_DIRECTION_VERTICAL)))
      || ((modes[mode].flags & MODE_FLAG_HAS_DIRECTION_LR) && ((direction == MODE_DIRECTION_LEFT) || (direction == MODE_DIRECTION_RIGHT)))
-     || ((modes[mode].flags & MODE_FLAG_HAS_DIRECTION_UD) && ((direction == MODE_DIRECTION_UP) || (direction == MODE_DIRECTION_DOWN)))))
+     || ((modes[mode].flags & MODE_FLAG_HAS_DIRECTION_UD) && ((direction == MODE_DIRECTION_UP) || (direction == MODE_DIRECTION_DOWN)))
+     || ((modes[mode].flags & MODE_FLAG_HAS_DIRECTION_DIAG) && (direction >= MODE_DIRECTION_UP_LEFT) && (direction <= MODE_DIRECTION_DOWN_RIGHT))))
     {
         modes[mode].direction = direction;
     }
@@ -1510,13 +1523,12 @@ void RGBController::SetCustomMode()
             && ((modes[mode_idx].color_mode == MODE_COLORS_PER_LED)
              || (modes[mode_idx].color_mode == MODE_COLORS_MODE_SPECIFIC)))
             {
-                active_mode = mode_idx;
+                SetActiveMode(mode_idx);
+                UpdateMode();
                 return;
             }
         }
     }
-
-    UpdateMode();
 }
 
 /*---------------------------------------------------------*\
@@ -1710,7 +1722,9 @@ void RGBController::SetDeviceSpecificConfiguration(nlohmann::json configuration_
 
     configuration = configuration_string_json.dump();
 
+    DeviceMutex.lock();
     DeviceUpdateDeviceSpecificConfiguration();
+    DeviceMutex.unlock();
 
     AccessMutex.unlock();
 
@@ -1812,7 +1826,9 @@ void RGBController::SetDeviceSpecificZoneConfiguration(int zone, nlohmann::json 
 
     configuration = configuration_string_json.dump();
 
+    DeviceMutex.lock();
     DeviceUpdateDeviceSpecificZoneConfiguration(zone);
+    DeviceMutex.unlock();
 
     AccessMutex.unlock();
 
@@ -1847,7 +1863,7 @@ void RGBController::RegisterUpdateCallback(RGBControllerCallback new_callback, v
 void RGBController::UnregisterUpdateCallback(void * callback_arg)
 {
     UpdateMutex.lock();
-    for(unsigned int callback_idx = 0; callback_idx < UpdateCallbackArgs.size(); callback_idx++ )
+    for(unsigned int callback_idx = 0; callback_idx < UpdateCallbackArgs.size(); callback_idx++)
     {
         if(UpdateCallbackArgs[callback_idx] == callback_arg)
         {
@@ -1856,6 +1872,23 @@ void RGBController::UnregisterUpdateCallback(void * callback_arg)
         }
     }
     UpdateMutex.unlock();
+
+    /*-----------------------------------------------------*\
+    | If this is executing from within any controller's     |
+    | callback, return immediately rather than waiting for  |
+    | callback completion to avoid deadlock.                |
+    \*-----------------------------------------------------*/
+    //if(SignalCalls != 0)
+    //{
+    //    return;
+    //}
+
+    /*-----------------------------------------------------*\
+    | Otherwise, wait for all currently active callbacks to |
+    | complete before returning                             |
+    \*-----------------------------------------------------*/
+    //std::unique_lock<std::mutex> wait_lock(SignalMutex);
+    //SignalCallsDone.wait(wait_lock, [this]{ return SignalCalls == 0; });
 }
 
 void RGBController::ClearCallbacks()
@@ -1864,6 +1897,23 @@ void RGBController::ClearCallbacks()
     UpdateCallbacks.clear();
     UpdateCallbackArgs.clear();
     UpdateMutex.unlock();
+
+    /*-----------------------------------------------------*\
+    | If this is executing from within any controller's     |
+    | callback, return immediately rather than waiting for  |
+    | callback completion to avoid deadlock.                |
+    \*-----------------------------------------------------*/
+    //if(SignalCalls != 0)
+    //{
+    //    return;
+    //}
+
+    /*-----------------------------------------------------*\
+    | Otherwise, wait for all currently active callbacks to |
+    | complete before returning                             |
+    \*-----------------------------------------------------*/
+    //std::unique_lock<std::mutex> wait_lock(SignalMutex);
+    //SignalCallsDone.wait(wait_lock, [this]{ return SignalCalls == 0; });
 }
 
 void RGBController::SignalUpdate(unsigned int update_reason)
@@ -1905,9 +1955,40 @@ void RGBController::Shutdown()
     AccessMutex.lock();
 
     /*-----------------------------------------------------*\
-    | Lock the signal mutex                                 |
+    | Shut down signal handling and unlock mutexes          |
     \*-----------------------------------------------------*/
+    UpdateMutex.lock();
     SignalMutex.lock();
+    SignalShutdown = true;
+    SignalMutex.unlock();
+    UpdateMutex.unlock();
+
+    /*-----------------------------------------------------*\
+    | Wait for any remaining signal calls to complete       |
+    \*-----------------------------------------------------*/
+    std::unique_lock<std::mutex> wait_lock(SignalMutex);
+    SignalCallsDone.wait(wait_lock, [this]{ return SignalCalls == 0; });
+}
+
+void RGBController::WaitForDeviceUpdate()
+{
+    /*-----------------------------------------------------*\
+    | Wait until the device thread has no queued updates    |
+    | left to write and is not writing to the device.       |
+    | Bounded so that an update which can never complete    |
+    | cannot hang shutdown forever.                         |
+    \*-----------------------------------------------------*/
+    std::unique_lock<std::mutex> wait_lock(DeviceCallMutex);
+
+    bool update_complete = DeviceCallDone.wait_for(wait_lock, std::chrono::milliseconds(DEVICE_UPDATE_WAIT_TIMEOUT_MS), [this]
+    {
+        return(!CallFlag_UpdateLEDs.load() && !CallFlag_UpdateMode.load() && !DeviceCallActive);
+    });
+
+    if(!update_complete)
+    {
+        LOG_WARNING("[RGBController] %s: Timed out waiting for pending device updates", name.c_str());
+    }
 }
 
 void RGBController::UpdateLEDs()
@@ -1921,7 +2002,9 @@ void RGBController::UpdateZoneLEDs(int zone)
 {
     EnsureInitializedForControl();
     AccessMutex.lock_shared();
+    DeviceMutex.lock();
     DeviceUpdateZoneLEDs(zone);
+    DeviceMutex.unlock();
     AccessMutex.unlock_shared();
 
     SignalUpdate(RGBCONTROLLER_UPDATE_REASON_UPDATELEDS);
@@ -1931,7 +2014,9 @@ void RGBController::UpdateSingleLED(int led)
 {
     EnsureInitializedForControl();
     AccessMutex.lock_shared();
+    DeviceMutex.lock();
     DeviceUpdateSingleLED(led);
+    DeviceMutex.unlock();
     AccessMutex.unlock_shared();
 
     SignalUpdate(RGBCONTROLLER_UPDATE_REASON_UPDATELEDS);
@@ -1948,7 +2033,9 @@ void RGBController::UpdateZoneMode(int zone)
 {
     EnsureInitializedForControl();
     AccessMutex.lock_shared();
+    DeviceMutex.lock();
     DeviceUpdateZoneMode(zone);
+    DeviceMutex.unlock();
     AccessMutex.unlock_shared();
 
     SignalUpdate(RGBCONTROLLER_UPDATE_REASON_UPDATEMODE);
@@ -1958,7 +2045,9 @@ void RGBController::SaveMode()
 {
     EnsureInitializedForControl();
     AccessMutex.lock_shared();
+    DeviceMutex.lock();
     DeviceSaveMode();
+    DeviceMutex.unlock();
     AccessMutex.unlock_shared();
 
     SignalUpdate(RGBCONTROLLER_UPDATE_REASON_SAVEMODE);
@@ -1971,40 +2060,69 @@ void RGBController::DeviceCallThreadFunction()
 
     while(DeviceThreadRunning.load() == true)
     {
-        if(CallFlag_UpdateMode.load() == true)
+        /*-------------------------------------------------*\
+        | Snapshot both flags at the same time to prevent   |
+        | scenario where an UpdateMode->UpdateLEDs sequence |
+        | is inadvertently executed out of order, which can |
+        | lead to the LED color being dropped.              |
+        \*-------------------------------------------------*/
+        bool update_mode = CallFlag_UpdateMode.load();
+        bool update_leds = CallFlag_UpdateLEDs.load();
+
+        /*-------------------------------------------------*\
+        | Mark the device thread busy before starting the   |
+        | queued updates so that WaitForDeviceUpdate()      |
+        | cannot return while a write is in progress.       |
+        \*-------------------------------------------------*/
+        if(update_mode || update_leds)
+        {
+            DeviceCallMutex.lock();
+            DeviceCallActive = true;
+            DeviceCallMutex.unlock();
+        }
+
+        if(update_mode == true)
         {
             if(flags & CONTROLLER_FLAG_RESET_BEFORE_UPDATE)
             {
                 AccessMutex.lock_shared();
                 CallFlag_UpdateMode = false;
                 EnsureInitializedForControl();
+                DeviceMutex.lock();
                 DeviceUpdateMode();
+                DeviceMutex.unlock();
                 AccessMutex.unlock_shared();
             }
             else
             {
                 AccessMutex.lock_shared();
                 EnsureInitializedForControl();
+                DeviceMutex.lock();
                 DeviceUpdateMode();
+                DeviceMutex.unlock();
                 CallFlag_UpdateMode = false;
                 AccessMutex.unlock_shared();
             }
         }
-        if(CallFlag_UpdateLEDs.load() == true)
+        if(update_leds == true)
         {
             if(flags & CONTROLLER_FLAG_RESET_BEFORE_UPDATE)
             {
                 AccessMutex.lock_shared();
                 CallFlag_UpdateLEDs = false;
                 EnsureInitializedForControl();
+                DeviceMutex.lock();
                 DeviceUpdateLEDs();
+                DeviceMutex.unlock();
                 AccessMutex.unlock_shared();
             }
             else
             {
                 AccessMutex.lock_shared();
                 EnsureInitializedForControl();
+                DeviceMutex.lock();
                 DeviceUpdateLEDs();
+                DeviceMutex.unlock();
                 CallFlag_UpdateLEDs = false;
                 AccessMutex.unlock_shared();
             }
@@ -2012,6 +2130,19 @@ void RGBController::DeviceCallThreadFunction()
         else
         {
            std::this_thread::sleep_for(1ms);
+        }
+
+        /*-------------------------------------------------*\
+        | Mark the device thread idle once the queued       |
+        | updates are written and wake any waiter           |
+        \*-------------------------------------------------*/
+        if(update_mode || update_leds)
+        {
+            DeviceCallMutex.lock();
+            DeviceCallActive = false;
+            DeviceCallMutex.unlock();
+
+            DeviceCallDone.notify_all();
         }
     }
 }
@@ -2109,7 +2240,9 @@ void RGBController::ConfigureZone(int zone_idx, zone new_zone)
         zones[zone_idx].flags          &= ~ZONE_FLAG_MANUALLY_CONFIGURED_DEVICE_SPECIFIC;
     }
 
+    DeviceMutex.lock();
     DeviceConfigureZone(zone_idx);
+    DeviceMutex.unlock();
 
     AccessMutex.unlock();
 
@@ -2156,7 +2289,9 @@ void RGBController::ConfigureDevice(controller_flags new_flags, std::string new_
         flags |= (new_flags & CONTROLLER_FLAG_MANUALLY_CONFIGURED_DEVICE_SPECIFIC);
     }
 
+    DeviceMutex.lock();
     DeviceConfigureDevice();
+    DeviceMutex.unlock();
 
     AccessMutex.unlock();
 
@@ -2725,25 +2860,28 @@ unsigned int RGBController::GetLEDDescriptionSize(led led, unsigned int protocol
 
 unsigned char * RGBController::GetMatrixMapDescriptionData(unsigned char* data_ptr, matrix_map_type matrix_map, unsigned int /*protocol_version*/)
 {
-    /*-------------------------------------------------*\
-    | Copy in matrix height                             |
-    \*-------------------------------------------------*/
-    memcpy(data_ptr, &matrix_map.height, sizeof(matrix_map.height));
-    data_ptr += sizeof(matrix_map.height);
-
-    /*-------------------------------------------------*\
-    | Copy in matrix width                              |
-    \*-------------------------------------------------*/
-    memcpy(data_ptr, &matrix_map.width, sizeof(matrix_map.width));
-    data_ptr += sizeof(matrix_map.width);
-
-    /*-------------------------------------------------*\
-    | Copy in matrix map                                |
-    \*-------------------------------------------------*/
-    for(unsigned int matrix_idx = 0; matrix_idx < (matrix_map.height * matrix_map.width); matrix_idx++)
+    if(!matrix_map.Empty())
     {
-        memcpy(data_ptr, &matrix_map.map[matrix_idx], sizeof(matrix_map.map[matrix_idx]));
-        data_ptr += sizeof(matrix_map.map[matrix_idx]);
+        /*---------------------------------------------*\
+        | Copy in matrix height                         |
+        \*---------------------------------------------*/
+        memcpy(data_ptr, &matrix_map.height, sizeof(matrix_map.height));
+        data_ptr += sizeof(matrix_map.height);
+
+        /*---------------------------------------------*\
+        | Copy in matrix width                          |
+        \*---------------------------------------------*/
+        memcpy(data_ptr, &matrix_map.width, sizeof(matrix_map.width));
+        data_ptr += sizeof(matrix_map.width);
+
+        /*---------------------------------------------*\
+        | Copy in matrix map                            |
+        \*---------------------------------------------*/
+        for(unsigned int matrix_idx = 0; matrix_idx < (matrix_map.height * matrix_map.width); matrix_idx++)
+        {
+            memcpy(data_ptr, &matrix_map.map[matrix_idx], sizeof(matrix_map.map[matrix_idx]));
+            data_ptr += sizeof(matrix_map.map[matrix_idx]);
+        }
     }
 
     return(data_ptr);
@@ -2760,9 +2898,12 @@ unsigned int RGBController::GetMatrixMapDescriptionSize(matrix_map_type matrix_m
     | Calculate description data size for the given matrix  |
     | map                                                   |
     \*-----------------------------------------------------*/
-    data_size                              += sizeof(matrix_map.height);
-    data_size                              += sizeof(matrix_map.width);
-    data_size                              += (matrix_map.height * matrix_map.width) * sizeof(unsigned int);
+    if(!matrix_map.Empty())
+    {
+        data_size                          += sizeof(matrix_map.height);
+        data_size                          += sizeof(matrix_map.width);
+        data_size                          += (matrix_map.height * matrix_map.width) * sizeof(unsigned int);
+    }
 
     return(data_size);
 }
@@ -2845,9 +2986,15 @@ unsigned char * RGBController::GetModeDescriptionData(unsigned char* data_ptr, m
 
     /*-----------------------------------------------------*\
     | Copy in mode flags (data)                             |
+    | Strip diagonal flag for SDK v5 and earlier clients    |
     \*-----------------------------------------------------*/
-    memcpy(data_ptr, &mode.flags, sizeof(mode.flags));
-    data_ptr += sizeof(mode.flags);
+    unsigned int flags = mode.flags;
+    if(protocol_version < 6)
+    {
+        flags &= ~MODE_FLAG_HAS_DIRECTION_DIAG;
+    }
+    memcpy(data_ptr, &flags, sizeof(flags));
+    data_ptr += sizeof(flags);
 
     /*-----------------------------------------------------*\
     | Copy in mode speed_min (data)                         |
@@ -2904,9 +3051,15 @@ unsigned char * RGBController::GetModeDescriptionData(unsigned char* data_ptr, m
 
     /*-----------------------------------------------------*\
     | Copy in mode direction (data)                         |
+    | Clamp diagonal directions for SDK v5 and earlier      |
     \*-----------------------------------------------------*/
-    memcpy(data_ptr, &mode.direction, sizeof(mode.direction));
-    data_ptr += sizeof(mode.direction);
+    unsigned int dir = mode.direction;
+    if(protocol_version < 6 && dir > MODE_DIRECTION_VERTICAL)
+    {
+        dir = MODE_DIRECTION_LEFT;
+    }
+    memcpy(data_ptr, &dir, sizeof(dir));
+    data_ptr += sizeof(dir);
 
     /*-----------------------------------------------------*\
     | Copy in mode color_mode (data)                        |
@@ -3037,9 +3190,31 @@ unsigned char * RGBController::GetZoneDescriptionData(unsigned char* data_ptr, z
 
     /*-----------------------------------------------------*\
     | Copy in zone type                                     |
+    | For protocols below 6, convert the new zone types     |
     \*-----------------------------------------------------*/
-    memcpy(data_ptr, &zone.type, sizeof(zone.type));
-    data_ptr += sizeof(zone.type);
+    zone_type type = zone.type;
+
+    if(protocol_version < 6)
+    {
+        switch(type)
+        {
+            case ZONE_TYPE_LINEAR_LOOP:
+                type = ZONE_TYPE_LINEAR;
+                break;
+
+            case ZONE_TYPE_MATRIX_LOOP_X:
+            case ZONE_TYPE_MATRIX_LOOP_Y:
+                type = ZONE_TYPE_MATRIX;
+                break;
+
+            case ZONE_TYPE_SEGMENTED:
+                type = ZONE_TYPE_LINEAR;
+                break;
+        }
+    }
+
+    memcpy(data_ptr, &type, sizeof(type));
+    data_ptr += sizeof(type);
 
     /*-----------------------------------------------------*\
     | Check for resizable effects-only zone.  For protocol  |
@@ -3138,18 +3313,18 @@ unsigned char * RGBController::GetZoneDescriptionData(unsigned char* data_ptr, z
     if(protocol_version >= 6)
     {
         /*-------------------------------------------------*\
+        | Copy in active mode                               |
+        \*-------------------------------------------------*/
+        memcpy(data_ptr, &zone.active_mode, sizeof(zone.active_mode));
+        data_ptr += sizeof(zone.active_mode);
+
+        /*-------------------------------------------------*\
         | Copy in number of modes                           |
         \*-------------------------------------------------*/
         unsigned short num_modes            = (unsigned short)zone.modes.size();
 
         memcpy(data_ptr, &num_modes, sizeof(num_modes));
         data_ptr += sizeof(num_modes);
-
-        /*-------------------------------------------------*\
-        | Copy in active mode                               |
-        \*-------------------------------------------------*/
-        memcpy(data_ptr, &zone.active_mode, sizeof(zone.active_mode));
-        data_ptr += sizeof(zone.active_mode);
 
         /*-------------------------------------------------*\
         | Copy in modes                                     |
@@ -3224,8 +3399,8 @@ unsigned int RGBController::GetZoneDescriptionSize(zone zone, unsigned int proto
     {
         unsigned short num_modes            = (unsigned short)zone.modes.size();
 
-        data_size                          += sizeof(num_modes);
         data_size                          += sizeof(zone.active_mode);
+        data_size                          += sizeof(num_modes);
 
         for(int mode_index = 0; mode_index < num_modes; mode_index++)
         {
@@ -3853,15 +4028,15 @@ unsigned char* RGBController::SetZoneDescription(unsigned char* data_ptr, unsign
     if(protocol_version >= 6)
     {
         /*-------------------------------------------------*\
+        | Copy in active mode                               |
+        \*-------------------------------------------------*/
+        COPY_DATA_FIELD(data_ptr, data_start, zone->active_mode);
+
+        /*-------------------------------------------------*\
         | Copy in number of modes                           |
         \*-------------------------------------------------*/
         unsigned short num_modes;
         COPY_DATA_FIELD(data_ptr, data_start, num_modes);
-
-        /*-------------------------------------------------*\
-        | Copy in active mode                               |
-        \*-------------------------------------------------*/
-        COPY_DATA_FIELD(data_ptr, data_start, zone->active_mode);
 
         /*-------------------------------------------------*\
         | Copy in modes                                     |
@@ -4665,13 +4840,15 @@ bool RGBController::SetModeValuesFromMode(mode& destination, mode& source)
     && (destination.brightness_min == source.brightness_min)
     && (((destination.brightness_max >= destination.brightness_min) && (source.brightness >= destination.brightness_min) && (source.brightness <= destination.brightness_max))
      || ((destination.brightness_max <= destination.brightness_min) && (source.brightness <= destination.brightness_min) && (source.brightness >= destination.brightness_max)))
-    && ((((destination.flags & (MODE_FLAG_HAS_PER_LED_COLOR | MODE_FLAG_HAS_PER_LED_COLOR | MODE_FLAG_HAS_RANDOM_COLOR)) == 0) && (source.color_mode == MODE_COLORS_NONE))
-     || ((destination.flags & MODE_FLAG_HAS_PER_LED_COLOR)                                                                      && (source.color_mode == MODE_COLORS_PER_LED))
-     || ((destination.flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR)                                                                && (source.color_mode == MODE_COLORS_MODE_SPECIFIC))
-     || ((destination.flags & MODE_FLAG_HAS_RANDOM_COLOR)                                                                       && (source.color_mode == MODE_COLORS_RANDOM)))
-    && (destination.colors_max == source.colors_max)
-    && (destination.colors_min == source.colors_min)
-    && ((source.colors.size() >= destination.colors_min) && (source.colors.size() <= destination.colors_max))
+    && ((((destination.flags & (MODE_FLAG_HAS_PER_LED_COLOR | MODE_FLAG_HAS_MODE_SPECIFIC_COLOR | MODE_FLAG_HAS_RANDOM_COLOR)) == 0) && (source.color_mode == MODE_COLORS_NONE))
+     || ((destination.flags & MODE_FLAG_HAS_PER_LED_COLOR)                                                                           && (source.color_mode == MODE_COLORS_PER_LED))
+     || ((destination.flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR)                                                                     && (source.color_mode == MODE_COLORS_MODE_SPECIFIC))
+     || ((destination.flags & MODE_FLAG_HAS_RANDOM_COLOR)                                                                            && (source.color_mode == MODE_COLORS_RANDOM)))
+    && (((destination.flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) == 0)
+     || ((destination.colors_max == source.colors_max)
+      && (destination.colors_min == source.colors_min)
+      && (source.colors.size() >= destination.colors_min)
+      && (source.colors.size() <= destination.colors_max)))
     && ((((destination.flags & (MODE_FLAG_HAS_DIRECTION_HV | MODE_FLAG_HAS_DIRECTION_LR | MODE_FLAG_HAS_DIRECTION_UD)) == 0) && (source.direction == 0))
      || ((destination.flags & MODE_FLAG_HAS_DIRECTION_HV)                                                                    && ((source.direction == MODE_DIRECTION_HORIZONTAL) || (source.direction == MODE_DIRECTION_VERTICAL)))
      || ((destination.flags & MODE_FLAG_HAS_DIRECTION_LR)                                                                    && ((source.direction == MODE_DIRECTION_LEFT)       || (source.direction == MODE_DIRECTION_RIGHT)))

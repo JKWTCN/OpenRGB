@@ -22,6 +22,7 @@
 #define STEELSERIES_AEROX_3_WIRELESS_WIRED_PID          0x183A
 #define STEELSERIES_AEROX_3_CS2_WIRELESS_PID            0x1878
 #define STEELSERIES_AEROX_3_CS2_WIRELESS_WIRED_PID      0x187A
+#define STEELSERIES_AEROX_3_GEN2_WIRELESS_PID           0x1890
 #define STEELSERIES_AEROX_5_WIRELESS_PID                0x1852
 #define STEELSERIES_AEROX_5_WIRELESS_WIRED_PID          0x1854
 #define STEELSERIES_AEROX_5_DESTINY_WIRELESS_PID        0x185C
@@ -48,6 +49,7 @@
 #define STEELSERIES_RIVAL_310_PID                       0x1720
 #define STEELSERIES_RIVAL_310_CSGO_HOWL_PID             0x171E
 #define STEELSERIES_RIVAL_310_PUBG_PID                  0x1736
+#define STEELSERIES_RIVAL_5_PID                         0x183C
 #define STEELSERIES_RIVAL_600_PID                       0x1724
 #define STEELSERIES_RIVAL_600_DOTA_2_PID                0x172E
 #define STEELSERIES_RIVAL_650_PID                       0x172B
@@ -56,6 +58,7 @@
 #define STEELSERIES_RIVAL_710_PID                       0x1730
 #define STEELSERIES_RIVAL_3_OLD_PID                     0x1824
 #define STEELSERIES_RIVAL_3_PID                         0x184C
+#define STEELSERIES_RIVAL_3_WIRELESS_PID                0x1830
 #define STEELSERIES_SENSEI_TEN_PID                      0x1832
 #define STEELSERIES_SENSEI_TEN_CSGO_NEON_RIDER_PID      0x1834
 #define STEELSERIES_SENSEI_310_PID                      0x1722
@@ -64,6 +67,7 @@
 | Headset product IDs                                       |
 \*---------------------------------------------------------*/
 #define STEELSERIES_SIBERIA_350_PID                     0x1229
+#define STEELSERIES_ARCTIS_NOVA_3_PID                   0x12EC
 #define STEELSERIES_ARCTIS_5_PID                        0x1250
 #define STEELSERIES_ARCTIS_5_V2_PID                     0x12AA
 
@@ -134,4 +138,7 @@ typedef enum
     AEROX_5_DIABLO_WIRELESS_WIRED  = 0x15,
     AEROX_9_WIRELESS               = 0x16,
     AEROX_9_WIRELESS_WIRED         = 0x17,
+    AEROX_3_GEN2_WIRELESS          = 0x18,
+    RIVAL_5                        = 0x19,
+    RIVAL_3_WIRELESS               = 0x20
 } steelseries_type;

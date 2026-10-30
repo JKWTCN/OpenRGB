@@ -12,6 +12,7 @@
 #include "SteelSeriesDevices.h"
 #include "SteelSeriesAeroxWirelessController.h"
 #include "SteelSeriesAerox5Controller.h"
+#include "SteelSeriesArctisNova3Controller.h"
 #include "SteelSeriesArctis5Controller.h"
 #include "SteelSeriesApex8ZoneController.h"
 #include "SteelSeriesApexController.h"
@@ -21,8 +22,10 @@
 #include "SteelSeriesQCKMatController.h"
 #include "SteelSeriesRivalController.h"
 #include "SteelSeriesRival3Controller.h"
+#include "SteelSeriesRival5Controller.h"
 #include "SteelSeriesSenseiController.h"
 #include "SteelSeriesSiberiaController.h"
+#include "RGBController_SteelSeriesArctisNova3.h"
 #include "RGBController_SteelSeriesArctis5.h"
 #include "RGBController_SteelSeriesApex.h"
 #include "RGBController_SteelSeriesApex3.h"
@@ -30,6 +33,7 @@
 #include "RGBController_SteelSeriesQCKMat.h"
 #include "RGBController_SteelSeriesRival.h"
 #include "RGBController_SteelSeriesRival3.h"
+#include "RGBController_SteelSeriesRival5.h"
 #include "RGBController_SteelSeriesSensei.h"
 #include "RGBController_SteelSeriesSiberia.h"
 
@@ -79,6 +83,11 @@ DetectedControllers DetectSteelSeriesAerox3Wireless(hid_device_info* info, const
 DetectedControllers DetectSteelSeriesAerox3WirelessWired(hid_device_info* info, const std::string& name)
 {
     return(DetectSteelSeriesAeroxWireless(info, name, AEROX_3_WIRELESS_WIRED));
+}
+
+DetectedControllers DetectSteelSeriesAerox3Gen2Wireless(hid_device_info* info, const std::string& name)
+{
+    return(DetectSteelSeriesAeroxWireless(info, name, AEROX_3_GEN2_WIRELESS));
 }
 
 DetectedControllers DetectSteelSeriesAerox5(hid_device_info* info, const std::string& name)
@@ -137,6 +146,11 @@ DetectedControllers DetectSteelSeriesAerox9Wireless(hid_device_info* info, const
 DetectedControllers DetectSteelSeriesAerox9WirelessWired(hid_device_info* info, const std::string& name)
 {
     return(DetectSteelSeriesAeroxWireless(info, name, AEROX_9_WIRELESS_WIRED));
+}
+
+DetectedControllers DetectSteelSeriesRival3Wireless(hid_device_info* info, const std::string& name)
+{
+    return(DetectSteelSeriesAeroxWireless(info, name, RIVAL_3_WIRELESS));
 }
 
 DetectedControllers DetectSteelSeriesApex3Full(hid_device_info* info, const std::string& name)
@@ -392,6 +406,24 @@ DetectedControllers DetectSteelSeriesSensei(hid_device_info* info, const std::st
     return(detected_controllers);
 }
 
+DetectedControllers DetectSteelSeriesArctisNova3(hid_device_info* info, const std::string& name)
+{
+    DetectedControllers detected_controllers;
+    hid_device*         dev;
+
+    dev = hid_open_path(info->path);
+
+    if(dev)
+    {
+        SteelSeriesArctisNova3Controller*     controller     = new SteelSeriesArctisNova3Controller(dev, *info, name);
+        RGBController_SteelSeriesArctisNova3* rgb_controller = new RGBController_SteelSeriesArctisNova3(controller);
+
+        detected_controllers.push_back(rgb_controller);
+    }
+
+    return(detected_controllers);
+}
+
 DetectedControllers DetectSteelSeriesArctis5(hid_device_info* info, const std::string& name)
 {
     DetectedControllers detected_controllers;
@@ -409,6 +441,32 @@ DetectedControllers DetectSteelSeriesArctis5(hid_device_info* info, const std::s
 
     return(detected_controllers);
 }
+DetectedControllers DetectSteelSeriesRival5(
+    hid_device_info* info,
+    const std::string& name)
+{
+    DetectedControllers detected_controllers;
+
+    hid_device* dev = hid_open_path(info->path);
+
+    if(dev)
+    {
+        SteelSeriesRival5Controller* controller =
+            new SteelSeriesRival5Controller(
+                dev,
+                RIVAL_5,
+                info->path,
+                name
+            );
+
+        RGBController_SteelSeriesRival5* rgb_controller =
+            new RGBController_SteelSeriesRival5(controller);
+
+        detected_controllers.push_back(rgb_controller);
+    }
+
+    return detected_controllers;
+}
 
 /*-------------------------------------------------------------------------------------------------------------------------------------------------------------------------*\
 | Mice                                                                                                                                                                      |
@@ -417,7 +475,8 @@ REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 3 Wireless",                       
 REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 3 Wireless Wired",                          DetectSteelSeriesAerox3WirelessWired,         STEELSERIES_VID, STEELSERIES_AEROX_3_WIRELESS_WIRED_PID,          3, 0xFFC0, 1 );
 REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 3 CS2 Dragon Lore Edition Wireless",        DetectSteelSeriesAerox3Wireless,              STEELSERIES_VID, STEELSERIES_AEROX_3_CS2_WIRELESS_PID,            3, 0xFFC0, 1 );
 REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 3 CS2 Dragon Lore Edition Wireless Wired",  DetectSteelSeriesAerox3WirelessWired,         STEELSERIES_VID, STEELSERIES_AEROX_3_CS2_WIRELESS_WIRED_PID,      3, 0xFFC0, 1 );
-REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 3 Wired",                                   DetectSteelSeriesAerox3,                      STEELSERIES_VID, STEELSERIES_AEROX_3_PID,                         3, 0xFFC0, 1 );
+REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 3 Wireless Gen 2",                           DetectSteelSeriesAerox3Gen2Wireless,          STEELSERIES_VID, STEELSERIES_AEROX_3_GEN2_WIRELESS_PID,           3, 0xFFC0, 1 );
+REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 3 Wired",                                   DetectSteelSeriesAerox3,                     STEELSERIES_VID, STEELSERIES_AEROX_3_PID,                         3, 0xFFC0, 1 );
 REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 5 Wireless",                                DetectSteelSeriesAerox5Wireless,              STEELSERIES_VID, STEELSERIES_AEROX_5_WIRELESS_PID,                3, 0xFFC0, 1 );
 REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 5 Wireless Wired",                          DetectSteelSeriesAerox5WirelessWired,         STEELSERIES_VID, STEELSERIES_AEROX_5_WIRELESS_WIRED_PID,          3, 0xFFC0, 1 );
 REGISTER_HID_DETECTOR_IPU("SteelSeries Aerox 5 Destiny 2 Edition Wireless",              DetectSteelSeriesAerox5DestinyWireless,       STEELSERIES_VID, STEELSERIES_AEROX_5_DESTINY_WIRELESS_PID,        3, 0xFFC0, 1 );
@@ -451,6 +510,8 @@ REGISTER_HID_DETECTOR_I("SteelSeries Rival 700",                                
 REGISTER_HID_DETECTOR_I("SteelSeries Rival 710",                                         DetectSteelSeriesRival700,                    STEELSERIES_VID, STEELSERIES_RIVAL_710_PID,                       0);
 REGISTER_HID_DETECTOR_I("SteelSeries Rival 3 (Old Firmware)",                            DetectSteelSeriesRival3,                      STEELSERIES_VID, STEELSERIES_RIVAL_3_OLD_PID,                     3);
 REGISTER_HID_DETECTOR_I("SteelSeries Rival 3",                                           DetectSteelSeriesRival3,                      STEELSERIES_VID, STEELSERIES_RIVAL_3_PID,                         3);
+REGISTER_HID_DETECTOR_IPU("SteelSeries Rival 3 Wireless",                                DetectSteelSeriesRival3Wireless,              STEELSERIES_VID, STEELSERIES_RIVAL_3_WIRELESS_PID,                3, 0xFFC0, 1 );
+REGISTER_HID_DETECTOR_IPU("SteelSeries Rival 5",                                         DetectSteelSeriesRival5,                      STEELSERIES_VID, STEELSERIES_RIVAL_5_PID,                         0, 0xFFC0, 1 );
 REGISTER_HID_DETECTOR_I("SteelSeries Sensei TEN",                                        DetectSteelSeriesSensei,                      STEELSERIES_VID, STEELSERIES_SENSEI_TEN_PID,                      0);
 REGISTER_HID_DETECTOR_I("SteelSeries Sensei TEN CS:GO Neon Rider Edition",               DetectSteelSeriesSensei,                      STEELSERIES_VID, STEELSERIES_SENSEI_TEN_CSGO_NEON_RIDER_PID,      0);
 REGISTER_HID_DETECTOR_I("SteelSeries Sensei 310",                                        DetectSteelSeriesSensei,                      STEELSERIES_VID, STEELSERIES_SENSEI_310_PID,                      0);
@@ -459,6 +520,7 @@ REGISTER_HID_DETECTOR_I("SteelSeries Sensei 310",                               
 | Headsets                                                                                                                                                                  |
 \*-------------------------------------------------------------------------------------------------------------------------------------------------------------------------*/
 REGISTER_HID_DETECTOR_I("SteelSeries Siberia 350",                          DetectSteelSeriesHeadset,   STEELSERIES_VID, STEELSERIES_SIBERIA_350_PID,               3  );
+REGISTER_HID_DETECTOR_IPU("SteelSeries Arctis Nova 3",                      DetectSteelSeriesArctisNova3,   STEELSERIES_VID, STEELSERIES_ARCTIS_NOVA_3_PID,    4, 0xFFC0, 1);
 REGISTER_HID_DETECTOR_I("SteelSeries Arctis 5",                             DetectSteelSeriesArctis5,   STEELSERIES_VID, STEELSERIES_ARCTIS_5_PID,                  5  );
 REGISTER_HID_DETECTOR_I("SteelSeries Arctis 5",                             DetectSteelSeriesArctis5,   STEELSERIES_VID, STEELSERIES_ARCTIS_5_V2_PID,               5  );
 

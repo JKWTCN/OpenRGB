@@ -89,6 +89,7 @@ static void ResourceManagerDetectionCallback(void * this_ptr, unsigned int updat
                     }
                 }
             }
+            this_obj->HandleDetectionComplete();
             this_obj->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_DETECTION_COMPLETE);
             break;
     }
@@ -103,6 +104,19 @@ static void ResourceManagerNetworkClientCallback(void* this_ptr, unsigned int up
         case NETWORKCLIENT_UPDATE_REASON_DEVICE_LIST_UPDATED:
             this_obj->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_CLIENT_INFO_UPDATED);
             this_obj->UpdateDeviceList();
+            break;
+
+        case NETWORKCLIENT_UPDATE_REASON_CLIENT_CONNECTED:
+            this_obj->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_CLIENT_INFO_UPDATED);
+            break;
+
+        /*-------------------------------------------------*\
+        | Unplanned connection loss: free the client's      |
+        | orphaned controllers on the teardown thread       |
+        \*-------------------------------------------------*/
+        case NETWORKCLIENT_UPDATE_REASON_CLIENT_DISCONNECTED:
+            this_obj->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_CLIENT_INFO_UPDATED);
+            this_obj->QueueClientTeardown();
             break;
 
         case NETWORKCLIENT_UPDATE_REASON_DETECTION_STARTED:
@@ -124,6 +138,13 @@ static void ResourceManagerNetworkClientCallback(void* this_ptr, unsigned int up
         case NETWORKCLIENT_UPDATE_REASON_PROFILEMANAGER_ACTIVE_PROFILE_CHANGED:
             this_obj->GetProfileManager()->SignalProfileManagerUpdate(PROFILEMANAGER_UPDATE_REASON_ACTIVE_PROFILE_CHANGED);
             break;
+
+        case NETWORKCLIENT_UPDATE_REASON_SERVER_FLAGS_RECEIVED:
+            if(this_obj->IsLocalClient())
+            {
+                this_obj->GetProfileManager()->UpdateProfileList();
+            }
+            break;
     }
 }
 
@@ -136,6 +157,46 @@ const char* RESOURCEMANAGER = "ResourceManager";
 | ResourceManager Global Instance Pointer                   |
 \*---------------------------------------------------------*/
 ResourceManager* ResourceManager::instance;
+
+/*---------------------------------------------------------*\
+| Save default Server settings to the settings file if      |
+| they do not already exist in the loaded settings          |
+\*---------------------------------------------------------*/
+static void SaveDefaultServerSettings(SettingsManager* settings_manager)
+{
+    json server_settings    = settings_manager->GetSettings("Server");
+    bool settings_changed   = false;
+
+    if(!server_settings.contains("default_host"))
+    {
+        server_settings["default_host"]     = OPENRGB_SDK_HOST;
+        settings_changed                    = true;
+    }
+
+    if(!server_settings.contains("default_port"))
+    {
+        server_settings["default_port"]     = OPENRGB_SDK_PORT;
+        settings_changed                    = true;
+    }
+
+    if(!server_settings.contains("all_controllers"))
+    {
+        server_settings["all_controllers"]  = false;
+        settings_changed                    = true;
+    }
+
+    if(!server_settings.contains("legacy_workaround"))
+    {
+        server_settings["legacy_workaround"]= false;
+        settings_changed                    = true;
+    }
+
+    if(settings_changed)
+    {
+        settings_manager->SetSettings("Server", server_settings);
+        settings_manager->SaveSettings();
+    }
+}
 
 ResourceManager::ResourceManager()
 {
@@ -167,11 +228,19 @@ ResourceManager::ResourceManager()
     default_server_port         = 0;
     detection_enabled           = true;
     startup_maintenance_scan_running = false;
+    first_detection_complete    = false;
     init_finished               = false;
     plugin_manager              = NULL;
     server                      = NULL;
     websocket_server            = NULL;
     detection_devices_changed   = false;
+
+    /*-----------------------------------------------------*\
+    | Start the client teardown thread                      |
+    \*-----------------------------------------------------*/
+    ClientTeardownPending       = false;
+    ClientTeardownRunning       = true;
+    ClientTeardownThread        = new std::thread(&ResourceManager::ClientTeardownThreadFunction, this);
 
     SetupConfigurationDirectory();
 
@@ -194,8 +263,9 @@ ResourceManager::ResourceManager()
     detection_settings_schema["initial_detection_delay_ms"]["title"]        = QT_TRANSLATE_NOOP("Settings", "Initial Detection Delay (ms)");
     detection_settings_schema["initial_detection_delay_ms"]["type"]         = "integer";
     detection_settings_schema["initial_detection_delay_ms"]["description"]  = QT_TRANSLATE_NOOP("Settings", "Amount of time, in milliseconds, to wait before detecting devices when started");
+    detection_settings_schema["initial_detection_delay_ms"]["minimum"]      = 0;
 
-    settings_manager->RegisterSettingsSchema("Detectors", QT_TRANSLATE_NOOP("Settings", "Detection"), detection_settings_schema);
+    settings_manager->RegisterSettingsSchemaIgnoreFilter("Detectors", QT_TRANSLATE_NOOP("Settings", "Detection"), detection_settings_schema);
 
     /*-----------------------------------------------------*\
     | Create LogManager settings schema                     |
@@ -233,6 +303,12 @@ ResourceManager::ResourceManager()
     logmanager_settings_schema["file_count_limit"]["default"]               = 10;
     logmanager_settings_schema["file_count_limit"]["minimum"]               = 0;
 
+    logmanager_settings_schema["dialog_no_show_hashes"]["title"]            = QT_TRANSLATE_NOOP("Settings", "Dialog No-Show Hashes");
+    logmanager_settings_schema["dialog_no_show_hashes"]["type"]             = "array";
+    logmanager_settings_schema["dialog_no_show_hashes"]["description"]      = QT_TRANSLATE_NOOP("Settings", "A list of hashes of dialog text that should not be shown.  Selecting \"Do Not Show Again\" on a dialog adds it to this list.");
+    logmanager_settings_schema["dialog_no_show_hashes"]["items"]["type"]    = "integer";
+    logmanager_settings_schema["dialog_no_show_hashes"]["visible"]          = false;
+
     settings_manager->RegisterSettingsSchema("LogManager", QT_TRANSLATE_NOOP("Settings", "Log Manager"), logmanager_settings_schema);
 
     /*-----------------------------------------------------*\
@@ -258,12 +334,17 @@ ResourceManager::ResourceManager()
     server_settings_schema["legacy_workaround"]["type"]                     = "bool";
     server_settings_schema["legacy_workaround"]["description"]              = QT_TRANSLATE_NOOP("Settings", "Workaround for some older SDK implementations that sent incorrect packet size for certain packets");
 
-    settings_manager->RegisterSettingsSchema("Server", QT_TRANSLATE_NOOP("Settings", "Server"), server_settings_schema);
+    settings_manager->RegisterSettingsSchemaLocalOnly("Server", QT_TRANSLATE_NOOP("Settings", "Server"), server_settings_schema);
 
     /*-----------------------------------------------------*\
     | Configure the log manager                             |
     \*-----------------------------------------------------*/
     LogManager::get()->Configure(settings_manager->GetSettings("LogManager"), GetConfigurationDirectory());
+
+    /*-----------------------------------------------------*\
+    | Save default Server settings if not present           |
+    \*-----------------------------------------------------*/
+    SaveDefaultServerSettings(settings_manager);
 
     /*-----------------------------------------------------*\
     | Load sizes list from file                             |
@@ -301,6 +382,21 @@ ResourceManager::~ResourceManager()
 {
     StopStartupMaintenanceScan();
     delete websocket_server;
+    /*-----------------------------------------------------*\
+    | Stop the client teardown thread                       |
+    \*-----------------------------------------------------*/
+    ClientTeardownMutex.lock();
+    ClientTeardownRunning = false;
+    ClientTeardownMutex.unlock();
+
+    ClientTeardownCv.notify_all();
+
+    if(ClientTeardownThread)
+    {
+        ClientTeardownThread->join();
+        delete ClientTeardownThread;
+        ClientTeardownThread = nullptr;
+    }
 }
 
 /*---------------------------------------------------------*\
@@ -547,6 +643,7 @@ void ResourceManager::SetConfigurationDirectory(const filesystem::path &director
     settings_manager->LoadSettings(directory / "OpenRGB.json");
     LogManager::get()->Configure(settings_manager->GetSettings("LogManager"), GetConfigurationDirectory());
     LogManager::get()->ReconfigureDailyLog(directory);
+    SaveDefaultServerSettings(settings_manager);
     profile_manager->SetConfigurationDirectory(directory);
 }
 
@@ -577,38 +674,155 @@ void ResourceManager::RegisterNetworkClient(NetworkClient* new_client)
 {
     new_client->RegisterNetworkClientCallback(ResourceManagerNetworkClientCallback, this);
 
+    ClientListMutex.lock();
+
     clients.push_back(new_client);
+
+    ClientListMutex.unlock();
 }
 
 void ResourceManager::UnregisterNetworkClient(NetworkClient* network_client)
 {
     /*-----------------------------------------------------*\
-    | Stop the disconnecting client                         |
+    | Queue the removal for the teardown thread. This is    |
+    | called on the GUI thread, and the teardown rebuilds   |
+    | the device list, whose DEVICE_LIST_UPDATED handler    |
+    | is a BlockingQueuedConnection to the GUI thread. It   |
+    | also keeps StopClient's join off the GUI thread       |
     \*-----------------------------------------------------*/
-    network_client->StopClient();
+    ClientTeardownMutex.lock();
 
-    /*-----------------------------------------------------*\
-    | Clear callbacks from the client before removal        |
-    \*-----------------------------------------------------*/
-    network_client->ClearCallbacks();
-
-    /*-----------------------------------------------------*\
-    | Find the client to remove and remove it from the      |
-    | clients list                                          |
-    \*-----------------------------------------------------*/
-    std::vector<NetworkClient*>::iterator client_it = std::find(clients.begin(), clients.end(), network_client);
-
-    if(client_it != clients.end())
+    if(std::find(clients_to_remove.begin(), clients_to_remove.end(), network_client) == clients_to_remove.end())
     {
-        clients.erase(client_it);
+        clients_to_remove.push_back(network_client);
     }
 
-    /*-----------------------------------------------------*\
-    | Delete the client                                     |
-    \*-----------------------------------------------------*/
-    delete network_client;
+    ClientTeardownPending = true;
 
-    UpdateDeviceList();
+    ClientTeardownMutex.unlock();
+
+    ClientTeardownCv.notify_all();
+}
+
+void ResourceManager::QueueClientTeardown()
+{
+    ClientTeardownMutex.lock();
+    ClientTeardownPending = true;
+    ClientTeardownMutex.unlock();
+
+    ClientTeardownCv.notify_all();
+}
+
+void ResourceManager::ClientTeardownThreadFunction()
+{
+    std::unique_lock<std::mutex> lock(ClientTeardownMutex);
+
+    while(ClientTeardownRunning)
+    {
+        if(!ClientTeardownPending)
+        {
+            ClientTeardownCv.wait(lock);
+            continue;
+        }
+
+        ClientTeardownPending = false;
+
+        /*-------------------------------------------------*\
+        | Take the clients queued for removal off the       |
+        | pending list                                      |
+        \*-------------------------------------------------*/
+        std::vector<NetworkClient*> remove_list;
+
+        remove_list.swap(clients_to_remove);
+
+        lock.unlock();
+
+        /*-------------------------------------------------*\
+        | Stop the clients being removed and take them out  |
+        | of the clients list. StopClient joins the client  |
+        | threads and moves the client's controllers to     |
+        | orphaned_controllers; the delete below frees them |
+        \*-------------------------------------------------*/
+        for(std::size_t remove_idx = 0; remove_idx < remove_list.size(); remove_idx++)
+        {
+            remove_list[remove_idx]->StopClient();
+            remove_list[remove_idx]->ClearCallbacks();
+
+            /*---------------------------------------------*\
+            | If the removed client is the auto local       |
+            | connection, leave client mode. Rescan and     |
+            | GetDetection* use auto_connection_client,     |
+            | which the delete below would leave pointing   |
+            | at freed memory                               |
+            \*---------------------------------------------*/
+            if(remove_list[remove_idx] == auto_connection_client)
+            {
+                auto_connection_active  = false;
+                auto_connection_client  = NULL;
+            }
+
+            ClientListMutex.lock();
+
+            std::vector<NetworkClient*>::iterator client_it = std::find(clients.begin(), clients.end(), remove_list[remove_idx]);
+
+            if(client_it != clients.end())
+            {
+                clients.erase(client_it);
+            }
+
+            ClientListMutex.unlock();
+        }
+
+        /*-------------------------------------------------*\
+        | Collect the orphaned controllers from the clients |
+        | that remain. Ownership moves here, so a client    |
+        | deleted later cannot free them a second time      |
+        \*-------------------------------------------------*/
+        std::vector<RGBController*> orphaned;
+
+        ClientListMutex.lock();
+
+        for(std::size_t client_idx = 0; client_idx < clients.size(); client_idx++)
+        {
+            clients[client_idx]->TakeOrphanedControllers(orphaned);
+        }
+
+        ClientListMutex.unlock();
+
+        /*-------------------------------------------------*\
+        | Run the same sequence a rescan does while the     |
+        | controllers are still allocated. Consumers        |
+        | release them on DETECTION_STARTED, the GUI        |
+        | deletes the device pages (whose destructors use   |
+        | the controller) on UpdateDeviceList, and plugins  |
+        | rebuild on DETECTION_COMPLETE. Free them last,    |
+        | once nothing references them                      |
+        \*-------------------------------------------------*/
+        if(!remove_list.empty() || !orphaned.empty())
+        {
+            SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_DETECTION_STARTED);
+
+            UpdateDeviceList();
+
+            SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_DETECTION_COMPLETE);
+
+            /*---------------------------------------------*\
+            | Deleting a removed client frees the           |
+            | controllers StopClient left on it             |
+            \*---------------------------------------------*/
+            for(std::size_t remove_idx = 0; remove_idx < remove_list.size(); remove_idx++)
+            {
+                delete remove_list[remove_idx];
+            }
+
+            for(std::size_t orphaned_idx = 0; orphaned_idx < orphaned.size(); orphaned_idx++)
+            {
+                delete orphaned[orphaned_idx];
+            }
+        }
+
+        lock.lock();
+    }
 }
 
 /*---------------------------------------------------------*\
@@ -707,6 +921,60 @@ std::string ResourceManager::GetDetectionString()
     }
 }
 
+void ResourceManager::HandleDetectionComplete()
+{
+    if(!first_detection_complete)
+    {
+        if(!start_gui && (start_server || (websocket_server && websocket_server->GetOnline())))
+        {
+            profile_manager->LoadAutoProfileServiceStartup();
+        }
+
+        first_detection_complete = true;
+    }
+}
+
+void ResourceManager::ServiceShutdown()
+{
+    /*-----------------------------------------------------*\
+    | Only run service shutdown operations when running as  |
+    | a background service (headless server mode). In GUI   |
+    | mode, the GUI close event handles profile loading.    |
+    \*-----------------------------------------------------*/
+    if(start_gui || (!start_server && !(websocket_server && websocket_server->GetOnline())))
+    {
+        return;
+    }
+
+    LOG_INFO("[%s] Service shutting down", RESOURCEMANAGER);
+
+    /*-----------------------------------------------------*\
+    | Wait for any in-progress detection to finish before   |
+    | loading a profile so that the full device list is     |
+    | available.                                            |
+    \*-----------------------------------------------------*/
+    WaitForDetection();
+
+    /*-----------------------------------------------------*\
+    | Load the exit profile if one is configured. This      |
+    | runs the same profile mechanism used when the GUI     |
+    | closes, allowing a profile to be applied to           |
+    | controllers before they are closed and deleted during |
+    | Cleanup().                                            |
+    \*-----------------------------------------------------*/
+    if(profile_manager)
+    {
+        if(profile_manager->LoadAutoProfileServiceShutdown())
+        {
+            /*---------------------------------------------*\
+            | Pause briefly to ensure that all profiles     |
+            | are loaded.                                   |
+            \*---------------------------------------------*/
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    }
+}
+
 bool ResourceManager::RescanDevices(bool full_scan)
 {
     bool rescan_started = false;
@@ -743,6 +1011,11 @@ bool ResourceManager::RescanDevices(bool full_scan)
     }
 
     return rescan_started;
+}
+
+bool ResourceManager::GetServiceDetectionActive()
+{
+    return service_detection_started.load();
 }
 
 void ResourceManager::StartServiceDetectionOnClient()
@@ -846,7 +1119,7 @@ void ResourceManager::UpdateDeviceList()
     rgb_controller_interfaces.clear();
 
     /*-----------------------------------------------------*\
-    | Insert hardware controllers into controller list      |
+    | Insert hardware controllers into controller list.     |
     \*-----------------------------------------------------*/
     rgb_controllers_hw          = DetectionManager::get()->GetRGBControllers();
 
@@ -871,6 +1144,8 @@ void ResourceManager::UpdateDeviceList()
     /*-----------------------------------------------------*\
     | Insert client controllers into controller list        |
     \*-----------------------------------------------------*/
+    ClientListMutex.lock();
+
     for(std::size_t client_idx = 0; client_idx < clients.size(); client_idx++)
     {
         std::vector<RGBController*> rgb_controllers_client  = clients[client_idx]->GetRGBControllers();
@@ -880,6 +1155,8 @@ void ResourceManager::UpdateDeviceList()
             rgb_controllers.push_back(rgb_controllers_client[rgb_controller_idx]);
         }
     }
+
+    ClientListMutex.unlock();
 
     /*-----------------------------------------------------*\
     | Update server list                                    |
@@ -966,14 +1243,26 @@ void ResourceManager::SignalResourceManagerUpdate(unsigned int update_reason)
         server->SignalResourceManagerUpdate(update_reason);
     }
 
+    /*-----------------------------------------------------*\
+    | Snapshot the callback list, then invoke unlocked. A   |
+    | blocking callback must not hold the mutex: the GUI's  |
+    | blocking device list callback waits forever once the  |
+    | event loop has exited at shutdown, and a held mutex   |
+    | then deadlocks the unregister in the dialog           |
+    | destructor. A callback may still fire once after its  |
+    | unregister returns.                                   |
+    \*-----------------------------------------------------*/
     ResourceManagerCallbackMutex.lock();
 
-    for(std::size_t callback_idx = 0; callback_idx < ResourceManagerCallbacks.size(); callback_idx++)
-    {
-        ResourceManagerCallbacks[callback_idx](ResourceManagerCallbackArgs[callback_idx], update_reason);
-    }
+    std::vector<ResourceManagerCallback>    callbacks       = ResourceManagerCallbacks;
+    std::vector<void *>                     callback_args   = ResourceManagerCallbackArgs;
 
     ResourceManagerCallbackMutex.unlock();
+
+    for(std::size_t callback_idx = 0; callback_idx < callbacks.size(); callback_idx++)
+    {
+        callbacks[callback_idx](callback_args[callback_idx], update_reason);
+    }
 
     LOG_TRACE("[%s] ResourceManager update signalled: %d", RESOURCEMANAGER, update_reason);
 }
@@ -1037,6 +1326,7 @@ bool ResourceManager::AttemptLocalConnection()
     titleString.append(VERSION_STRING);
 
     auto_connection_client->RequestLocalClient(true);
+    auto_connection_client->SetConnectTimeout(1000);
     auto_connection_client->SetName(titleString.c_str());
     auto_connection_client->StartClient();
 
@@ -1078,31 +1368,21 @@ bool ResourceManager::AttemptLocalConnection()
             }
             std::this_thread::sleep_for(5ms);
         }
-
-        /*-------------------------------------------------*\
-        | If local client, set local log level to server's  |
-        | log level and download log entries                |
-        \*-------------------------------------------------*/
-        if(auto_connection_client->GetLocal() && auto_connection_client->GetSupportsLogManagerAPI())
-        {
-            unsigned int log_level = auto_connection_client->LogManager_GetLogLevel();
-            LogManager::get()->SetLogLevel(log_level, true);
-            auto_connection_client->LogManager_GetLogBuffer();
-        }
     }
 
     return success;
 }
 
-void ResourceManager::Initialize(bool tryConnect, bool detectDevices, bool startServer, bool applyPostOptions)
+void ResourceManager::Initialize(bool tryConnect, bool detectDevices, bool startServer, bool applyPostOptions, bool startGui)
 {
     /*-----------------------------------------------------*\
     | Cache the parameters                                  |
-    | TODO: Possibly cache them in the CLI file somewhere   |
+    | Don't try auto connect if starting server             |
     \*-----------------------------------------------------*/
-    tryAutoConnect                  = tryConnect;
+    tryAutoConnect                  = tryConnect && !startServer;
     detection_enabled               = detectDevices;
     start_server                    = startServer;
+    start_gui                       = startGui;
     apply_post_options              = applyPostOptions;
 
     /*-----------------------------------------------------*\
@@ -1125,11 +1405,47 @@ void ResourceManager::Initialize(bool tryConnect, bool detectDevices, bool start
             auto_connection_active  = true;
             detection_enabled       = false;
 
+            /*---------------------------------------------*\
+            | If local client, set local log level to       |
+            | server's log level and download log entries   |
+            \*---------------------------------------------*/
+            if(auto_connection_client->GetLocal() && auto_connection_client->GetSupportsLogManagerAPI())
+            {
+                /*-----------------------------------------*\
+                | Reconfigure local log manager using       |
+                | remote settings                           |
+                \*-----------------------------------------*/
+                LogManager::get()->Configure(settings_manager->GetSettings("LogManager"), GetConfigurationDirectory());
+
+                /*-----------------------------------------*\
+                | Update local log manager log level from   |
+                | the server's log level                    |
+                \*-----------------------------------------*/
+                unsigned int log_level = auto_connection_client->LogManager_GetLogLevel();
+                LogManager::get()->SetLogLevel(log_level, true);
+
+                /*-----------------------------------------*\
+                | Download the server's buffered log        |
+                | entries                                   |
+                \*-----------------------------------------*/
+                auto_connection_client->LogManager_GetLogBuffer();
+            }
+
+            /*---------------------------------------------*\
+            | Update the profile list                       |
+            \*---------------------------------------------*/
             profile_manager->UpdateProfileList();
         }
 
         tryAutoConnect = false;
     }
+
+    /*-----------------------------------------------------*\
+    | Migrate legacy profiles after attempting local        |
+    | connection so that migrated profiles get uploaded to  |
+    | the server if connected                               |
+    \*-----------------------------------------------------*/
+    profile_manager->MigrateLegacyProfiles();
 
     /*-----------------------------------------------------*\
     | Initialize Saved Client Connections                   |

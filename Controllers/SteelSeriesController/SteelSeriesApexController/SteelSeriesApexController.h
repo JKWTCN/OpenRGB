@@ -31,6 +31,10 @@ public:
     std::string GetSerial() override;
     void    SendInitialization() override;
 
+    bool          SupportsBrightness() override;
+    unsigned char GetBrightness() override;
+    void          SetBrightness(unsigned char brightness) override;
+
 private:
     bool initialized = false;
 
@@ -39,4 +43,9 @@ private:
                 unsigned char   profile
                 );
     void SendDeinitialization();
+    bool ReadBrightness(unsigned char& brightness);
+
+    unsigned int  direct_packet_length;
+    bool          brightness_supported;
+    unsigned char current_brightness;
 };

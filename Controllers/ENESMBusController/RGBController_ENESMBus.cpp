@@ -291,7 +291,7 @@ int RGBController_ENESMBus::GetDeviceMode()
 
 void RGBController_ENESMBus::DeviceUpdateLEDs()
 {
-    if(GetActiveMode() == 0)
+    if(active_mode == 0)
     {
         controller->SetAllColorsDirect(&colors[0]);
     }
@@ -322,7 +322,7 @@ void RGBController_ENESMBus::DeviceUpdateZoneLEDs(int zone)
         unsigned char grn   = RGBGetGValue(color);
         unsigned char blu   = RGBGetBValue(color);
 
-        if(GetActiveMode() == 0)
+        if(active_mode == 0)
         {
             controller->SetLEDColorDirect(led, red, grn, blu);
         }
@@ -349,7 +349,7 @@ void RGBController_ENESMBus::DeviceUpdateSingleLED(int led)
     unsigned char grn = RGBGetGValue(color);
     unsigned char blu = RGBGetBValue(color);
 
-    if(GetActiveMode() == 0)
+    if(active_mode == 0)
     {
         controller->SetLEDColorDirect(led, red, grn, blu);
     }
