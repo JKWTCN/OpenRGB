@@ -951,13 +951,11 @@ static SC_HANDLE EnsureServiceInstalled(SC_HANDLE service_control_manager, int a
     }
 
     /*-----------------------------------------------------*\
-    | Let Windows defer automatic starts during boot so     |
-    | early BIOS/AGESA SMBus activity has time to settle.    |
-    | Manual install/start/restart commands are unaffected, |
-    | avoiding an unconditional delay on every start.       |
+    | Clear delayed auto-start on install or update.        |
+    | Device detection waits for a WebSocket client.        |
     \*-----------------------------------------------------*/
     SERVICE_DELAYED_AUTO_START_INFO delayed_start_info = {};
-    delayed_start_info.fDelayedAutostart = TRUE;
+    delayed_start_info.fDelayedAutostart = FALSE;
 
     if(!ChangeServiceConfig2W(service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &delayed_start_info))
     {
