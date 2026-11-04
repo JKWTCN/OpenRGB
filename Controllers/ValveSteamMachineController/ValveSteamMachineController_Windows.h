@@ -23,6 +23,8 @@ public:
     ValveSteamMachineController(HANDLE dev_handle, std::string dev_name);
     ~ValveSteamMachineController();
 
+    void                        Initialize();
+
     std::string                 GetName();
     size_t                      GetLEDCount();
     std::string                 GetLocation();

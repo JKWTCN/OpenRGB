@@ -47,9 +47,14 @@ RGBController_SkydimoSerial::RGBController_SkydimoSerial(SkydimoSerialController
 
     SetupZones();
 
-    last_update_time    = std::chrono::steady_clock::now();
-    keepalive_thread_run = true;
-    keepalive_thread    = std::thread(&RGBController_SkydimoSerial::KeepaliveThreadFunction, this);
+    keepalive_thread_run = false;
+
+    SetDeviceInitializer([this]()
+    {
+        last_update_time     = std::chrono::steady_clock::now();
+        keepalive_thread_run = true;
+        keepalive_thread     = std::thread(&RGBController_SkydimoSerial::KeepaliveThreadFunction, this);
+    });
 }
 
 RGBController_SkydimoSerial::~RGBController_SkydimoSerial()
@@ -57,9 +62,13 @@ RGBController_SkydimoSerial::~RGBController_SkydimoSerial()
     Shutdown();
 
     keepalive_thread_run = false;
-    keepalive_thread.join();
 
-    controller->SetBlack();
+    if(keepalive_thread.joinable())
+    {
+        keepalive_thread.join();
+        controller->SetBlack();
+    }
+
     delete controller;
 }
 

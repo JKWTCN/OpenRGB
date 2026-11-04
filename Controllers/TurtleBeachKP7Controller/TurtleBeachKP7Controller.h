@@ -72,6 +72,7 @@ public:
     std::string         GetLocation();
     std::string         GetSerialString();
 
+    void                Initialize();
     void                EnterDirectMode();
     void                SendDirect(unsigned char* led_data, unsigned int led_data_size);
 

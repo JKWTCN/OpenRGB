@@ -93,6 +93,11 @@ RGBController_TurtleBeachKP7::RGBController_TurtleBeachKP7(TurtleBeachKP7Control
 {
     controller                  = controller_ptr;
 
+    SetDeviceInitializer([this]()
+    {
+        controller->Initialize();
+    });
+
     name                        = "Turtle Beach Command Series KP7";
     vendor                      = "Turtle Beach";
     type                        = DEVICE_TYPE_KEYPAD;

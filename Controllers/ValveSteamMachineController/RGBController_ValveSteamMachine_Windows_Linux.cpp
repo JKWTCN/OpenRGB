@@ -27,6 +27,13 @@ RGBController_ValveSteamMachine::RGBController_ValveSteamMachine(ValveSteamMachi
 {
     controller                  = controller_ptr;
 
+#ifdef _WIN32
+    SetDeviceInitializer([this]()
+    {
+        controller->Initialize();
+    });
+#endif
+
     name                        = controller->GetName();
     vendor                      = "Valve";
     type                        = DEVICE_TYPE_LEDSTRIP;

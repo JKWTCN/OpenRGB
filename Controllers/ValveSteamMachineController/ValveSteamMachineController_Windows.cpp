@@ -33,7 +33,15 @@ ValveSteamMachineController::ValveSteamMachineController(HANDLE dev_handle, std:
 {
     name            = dev_name;
     pawnio_handle   = dev_handle;
+}
 
+ValveSteamMachineController::~ValveSteamMachineController()
+{
+
+}
+
+void ValveSteamMachineController::Initialize()
+{
     /*-----------------------------------------------------*\
     | Initialize driver                                     |
     \*-----------------------------------------------------*/
@@ -48,11 +56,6 @@ ValveSteamMachineController::ValveSteamMachineController(HANDLE dev_handle, std:
     {
         LOG_ERROR("[%s] ioctl_init failed", VALVESTEAMMACHINECONTROLLER);
     }
-}
-
-ValveSteamMachineController::~ValveSteamMachineController()
-{
-
 }
 
 std::string ValveSteamMachineController::GetName()

@@ -21,13 +21,9 @@ TurtleBeachKP7Controller::TurtleBeachKP7Controller(hid_device* dev_handle, const
     dev                     = dev_handle;
     location                = path;
     last_led_data_size      = 0;
+    keepalive_running       = false;
 
     memset(last_led_data, 0x00, sizeof(last_led_data));
-
-    EnterDirectMode();
-
-    keepalive_running       = true;
-    keepalive_thread        = std::thread(&TurtleBeachKP7Controller::KeepAliveThreadFunction, this);
 }
 
 TurtleBeachKP7Controller::~TurtleBeachKP7Controller()
@@ -81,6 +77,14 @@ std::string TurtleBeachKP7Controller::GetSerialString()
     }
 
     return(StringUtils::wstring_to_string(serial_string));
+}
+
+void TurtleBeachKP7Controller::Initialize()
+{
+    EnterDirectMode();
+
+    keepalive_running = true;
+    keepalive_thread  = std::thread(&TurtleBeachKP7Controller::KeepAliveThreadFunction, this);
 }
 
 void TurtleBeachKP7Controller::EnterDirectMode()
