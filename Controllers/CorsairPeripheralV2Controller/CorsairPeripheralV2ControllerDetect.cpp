@@ -37,7 +37,7 @@ DetectedControllers DetectCorsairV2HardwareControllers(hid_device_info* info, co
 
     if(dev)
     {
-        CorsairPeripheralV2HWController*    controller      = new CorsairPeripheralV2HWController(dev, info->path, name);
+        CorsairPeripheralV2HWController*    controller      = new CorsairPeripheralV2HWController(dev, info->path, name, info->vendor_id, info->product_id);
 
         /*---------------------------------------------------------*\
         | A device whose PID is not in the device list has no       |
@@ -69,7 +69,7 @@ DetectedControllers DetectCorsairV2SoftwareControllers(hid_device_info* info, co
 
     if(dev)
     {
-        CorsairPeripheralV2SWController*    controller      = new CorsairPeripheralV2SWController(dev, info->path, name);
+        CorsairPeripheralV2SWController*    controller      = new CorsairPeripheralV2SWController(dev, info->path, name, info->vendor_id, info->product_id);
 
         if(!controller->IsDeviceSupported())
         {
@@ -96,11 +96,15 @@ REGISTER_HID_DETECTOR_IP("Corsair K60 RGB PRO SE",                  DetectCorsai
 REGISTER_HID_DETECTOR_IP("Corsair K60 RGB PRO Low Profile",         DetectCorsairV2SoftwareControllers, CORSAIR_VID,    CORSAIR_K60_RGB_PRO_LP_PID,             1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K60 RGB PRO TKL Black",           DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K60_RGB_PRO_TKL_B_PID,          1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K60 RGB PRO TKL White",           DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K60_RGB_PRO_TKL_W_PID,          1,  0xFF42);
+REGISTER_HID_DETECTOR_IP("Corsair K65 Mini",                        DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K65_MINI_PID,                   1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K70 Core RGB",                    DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_CORE_RGB_PID,               1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K70 Core RGB TKL",                DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_CORE_RGB_TKL_PID,           1,  0xFF42);
 
+REGISTER_HID_DETECTOR_IP("Corsair K70 PRO MINI WIRELESS Black",     DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_PRO_MINI_WIRELESS_B_PID,    1,  0xFF42);
+REGISTER_HID_DETECTOR_IP("Corsair K70 PRO MINI WIRELESS White",     DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_PRO_MINI_WIRELESS_W_PID,    1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K70 RGB PRO",                     DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_RGB_PRO_PID,                1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K70 RGB PRO V2",                  DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_RGB_PRO_V2_PID,             1,  0xFF42);
+REGISTER_HID_DETECTOR_IP("Corsair K70 PRO OPX White",               DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_PRO_OPX_W_PID,              1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K70 RGB TKL",                     DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_RGB_TKL_PID,                1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K70 RGB TKL Champion Series",     DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K70_RGB_TKL_CS_PID,             1,  0xFF42);
 REGISTER_HID_DETECTOR_IP("Corsair K95 RGB PLATINUM XT",             DetectCorsairV2HardwareControllers, CORSAIR_VID,    CORSAIR_K95_PLATINUM_XT_PID,            1,  0xFF42);

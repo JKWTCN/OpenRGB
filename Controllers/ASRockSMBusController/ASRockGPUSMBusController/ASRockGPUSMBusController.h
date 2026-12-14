@@ -22,8 +22,8 @@ typedef uint8_t asrock_gpu_dev_id;
 /*-----------------------------------------------------*\
 | ASRock GPU Speed and Brightness Constants             |
 \*-----------------------------------------------------*/
-#define ASROCK_GPU_SPEED_MIN            0x00
-#define ASROCK_GPU_SPEED_MAX            0xFF
+#define ASROCK_GPU_SPEED_SLOWEST        0xFF
+#define ASROCK_GPU_SPEED_FASTEST        0x00
 #define ASROCK_GPU_SPEED_DEFAULT        0x80
 
 #define ASROCK_GPU_BRIGHTNESS_MIN       0x00
@@ -42,6 +42,8 @@ enum
 
 /*-----------------------------------------------------*\
 | ASRock GPU Modes                                      |
+| Names as in ASRock's Polychrome software, the mode    |
+| IDs are Polychrome V2's minus 0x10 (issue #5979)      |
 \*-----------------------------------------------------*/
 enum
 {
@@ -49,14 +51,17 @@ enum
     ASROCK_GPU_MODE_STATIC              = 0x01,
     ASROCK_GPU_MODE_BREATHING           = 0x02,
     ASROCK_GPU_MODE_STROBE              = 0x03,
-    ASROCK_GPU_MODE_SPECTRUM_CYCLE      = 0x04,
     ASROCK_GPU_MODE_RANDOM              = 0x05,
     ASROCK_GPU_MODE_WAVE                = 0x07,
-    ASROCK_GPU_MODE_SPRING              = 0x09,
-    ASROCK_GPU_MODE_STACK               = 0x0B,
-    ASROCK_GPU_MODE_SCAN                = 0x0D,
+    ASROCK_GPU_MODE_SPRING              = 0x08,
+    ASROCK_GPU_MODE_STACK               = 0x09,
+    ASROCK_GPU_MODE_CRAM                = 0x0A,
+    ASROCK_GPU_MODE_SCAN                = 0x0B,
+    ASROCK_GPU_MODE_NEON                = 0x0C,
+    ASROCK_GPU_MODE_WATER               = 0x0D,
     ASROCK_GPU_MODE_RAINBOW             = 0x0E,
-    ASROCK_GPU_MODE_DIRECT              = 0xE1,
+    ASROCK_GPU_MODE_RAINBOW_WAVE        = 0x0F,
+    ASROCK_GPU_MODE_DIRECT              = 0x11,
 };
 
 class ASRockGPUSMBusController
@@ -69,12 +74,12 @@ public:
     std::string GetDeviceName();
 
     void        SetChannelColor(uint8_t channel_idx, uint8_t red, uint8_t green, uint8_t blue);
+    void        SetAllChannelsColor(uint8_t red, uint8_t green, uint8_t blue);
     void        SetChannelMode(uint8_t channel_idx, uint8_t mode, uint8_t speed, uint8_t brightness, uint8_t red, uint8_t green, uint8_t blue);
     void        SaveConfig();
     bool        DetectChannels();
 
     uint8_t     enabled_channels[16];
-    uint8_t     led_counts[16];
     uint8_t     num_channels;
 
 private:

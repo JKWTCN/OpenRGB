@@ -9452,6 +9452,35 @@ static const razer_zone mouse_dock_pro_base_zone =
     9
 };
 
+static const razer_zone mouse_dock_v2_pro_base_zone =
+{
+    "Base",
+    ZONE_TYPE_LINEAR,
+    1,
+    8
+};
+
+static const razer_device mouse_dock_v2_pro_device =
+{
+    "Razer Mouse Dock V2 Pro",
+    RAZER_MOUSE_DOCK_V2_PRO_PID,
+    DEVICE_TYPE_LIGHT,
+    RAZER_MATRIX_TYPE_EXTENDED,
+    0xFF,
+    RAZER_LED_ID_ZERO,
+    1,
+    8,
+    {
+        &mouse_dock_v2_pro_base_zone,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL
+    },
+    NULL
+};
+
 static const razer_device mouse_dock_pro_device =
 {
     "Razer Mouse Dock Pro",
@@ -9636,6 +9665,42 @@ static const razer_device o11_dynamic_device =
     16,
     {
         &o11_dynamic_case_zone,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL
+    },
+    NULL
+};
+
+/*-------------------------------------------------------------*\
+|  Razer Raptor 27 (165 Hz)                                     |
+|                                                               |
+|  Zone "Underglow"                                             |
+|       Linear                                                  |
+|       12 LEDs                                                 |
+\*-------------------------------------------------------------*/
+static const razer_zone raptor_27_165hz_zone =
+{
+    "Underglow",
+    ZONE_TYPE_LINEAR,
+    1,
+    12
+};
+
+static const razer_device raptor_27_165hz_device =
+{
+    "Razer Raptor 27 (165 Hz)",
+    RAZER_RAPTOR_27_165HZ_PID,
+    DEVICE_TYPE_MONITOR,
+    RAZER_MATRIX_TYPE_EXTENDED,
+    0x1F,
+    RAZER_LED_ID_ZERO,
+    1,
+    12,
+    {
+        &raptor_27_165hz_zone,
         NULL,
         NULL,
         NULL,
@@ -10049,9 +10114,11 @@ const razer_device* razer_device_list[] =
     &mug_holder_device,
     &mouse_dock_chroma_device,
     &mouse_dock_pro_device,
+    &mouse_dock_v2_pro_device,
     &nommo_chroma_device,
     &nommo_pro_device,
     &o11_dynamic_device,
+    &raptor_27_165hz_device,
     &seiren_emote_device,
     &thunderbolt_4_dock_chroma_device,
     &thunderbolt_5_dock_chroma_device,
